@@ -224,6 +224,7 @@ const LOGS: &[(&str, usize)] = &[
     ("duolo.log", 400 * 1024),
     ("link.log", 100 * 1024),
     ("hold.log", HOST_LOG),
+    ("hold-starts.log", HOST_LOG),
     ("serve.log", HOST_LOG),
 ];
 const HOST_LOG: usize = 60 * 1024;
@@ -514,6 +515,7 @@ mod tests {
         std::fs::create_dir_all(paths.logs()).unwrap();
         std::fs::write(paths.logs().join("duolo.log"), "cannot reach Acmebuild\n").unwrap();
         std::fs::write(paths.logs().join("hold.log"), "holder failed\n").unwrap();
+        std::fs::write(paths.logs().join("hold-starts.log"), "terminal 1: asked for\n").unwrap();
         std::fs::write(paths.logs().join("serve.log"), "user@example.org: server failed\n").unwrap();
         let host = HostState::new(duolo_engine::Engine::open(paths.clone()).unwrap());
         let hosts = Hosts::new(paths, |_| {});
@@ -523,6 +525,7 @@ mod tests {
         assert!(host.hosts.set(hosts).is_ok());
         let text = bundle(&host).text;
         assert!(text.contains("cannot reach [host]"), "{text}");
+        assert!(text.contains("terminal 1: asked for"), "{text}");
         assert!(text.contains("holder failed") && text.contains("server failed"), "{text}");
         assert!(!text.contains("user@example.org") && !diagnostic_tail(&host).contains("user@example.org"));
     }

@@ -25,6 +25,7 @@ Rust panic 会先尝试同步写入本地日志，再尝试获取待发队列的
 | 界面异常 | `app/src/lib/errorReport.ts`：`error`、`unhandledrejection`、`ErrorBoundary` | 错误类型、堆栈和组件栈里属于 Duolo 自己脚本的位置 |
 | 命令失败 | `app/src/lib/invoke.ts`：界面调用的命令返回错误时；`errors::failed` 用于后台（写不进文件、Agent 起不来、更新装不上……）、手机发来的命令、命令行的内部错误 | 命令名、`UserError` 错误码；内部错误另记类别（`io.NotFound`），不记原文；用户能处理的错误也带类别（`git.worktree` 是哪个 git 子命令失败）；`plugin_call` 只有内置插件记插件和命令名，装的插件记成 `plugin_call.installed`；主机没连上（`hostNotConnected`）不算命令失败，不记；往已经退出的 Agent 的终端里输入（`write`、`newline` 返回 `agentNotRunning`）也不记；Tauri 自己拒绝的（参数对不上）记成 `internal` / `refused` |
 | Agent 启动失败、聊天中断 | `duolo-engine/src/start_log.rs`：Agent 的进程启动了，随后自己带着错误退出（终端里 10 秒内，聊天模式任何时候）。它不是 Duolo 的命令失败，上一行收不到 | `agent.start.<Agent>` 或 `agent.exit.<Agent>`（用户自己加的 Agent 记成 `custom`），退出码和启动方式（`exit_255.program`；还有 `npm_shim`、`batch`、`through_cmd`）。插件的 `[start].exit_reasons` 认得的原因（断网、它自己的配置写错）用错误码 `agentCantStart`，后面加上原因（`exit_1.program.network`），只计数、不告警；用户手动添加的 Agent 认不出原因时也用这个错误码；从 ACP Registry 添加的由 Duolo 下载和生成启动命令，认不出原因时仍用 `internal`（会告警）。它最后说的几行只写进本机的 `duolo.log` |
+| 保管进程没能启动终端 | `duolo-pty/src/holder/client.rs`：Agent 改在 Duolo 自己的进程里启动，能用，但会跟着 Duolo 退出 | `agent.hold`，原因是 `holder_silent`（保管进程没反应）或 `start_too_slow`（有反应，但 30 秒没启动完），带 `waited_ms`、`paused_ms`（期间电脑睡眠或 Duolo 没在运行的时间）、`starting`（同时在启动的其他终端数）、`holder`（`silent` / `answers`）。启动成功但超过 5 秒的用错误码 `slowStart`，只计数、不告警，原因是最慢的一步（`console` / `program` / `holder`），带 `console_ms`、`program_ms`。每次启动各步的耗时在 `hold-starts.log` 里 |
 | 审阅失败 | `Engine::poll_reviews`：审阅没有得出结论（用户自己停的不算） | `review.<Agent>`，原因是固定的词（`timed_out`、`no_output`、`agent_error`、`not_started`……），错误码 `reviewFailed`，只计数、不告警 |
 | 内置插件 | 插件运行出错由宿主记（`plugin.<id>`，原因是 `crashed.<怎么出的错>`：`exited` 自己退出、`call_timed_out` 调用超时后被停掉、`stopped_reading`、`hooks_timed_out`、`initialize`、`not_started`）；插件自己用 `errors::failure` 记失败的类别 | 固定的名字和类别，如 `plugin.duolo.database.connect`、`mysql.timed_out`；多半是我们的问题的用 `internal`（会告警），密码错、连不上的用 `plain`（只计数） |
 | 原生崩溃 | `duolo-app/src/crashes.rs`：下次启动时读系统写的崩溃报告（macOS 的 `.ips`、Windows 的 `Report.wer`） | 信号或异常码、每一帧的模块名和偏移（Windows 只有出错的那一个地址） |
@@ -100,7 +101,7 @@ Rust panic 会先尝试同步写入本地日志，再尝试获取待发队列的
 ## 第 3 步：诊断日志（已完成）
 
 - 入口：设置 → 关于、出错页面、反馈窗口的“附上日志”（反馈是公开的 GitHub issue，里面只放编号）。
-- 预览包含 `errors.log`、`duolo.log`、`link.log`、`hold.log`、`serve.log` 和各远程主机连接日志的末尾，合计最多 1 MB。
+- 预览包含 `errors.log`、`duolo.log`、`link.log`、`hold.log`、`hold-starts.log`、`serve.log` 和各远程主机连接日志的末尾，合计最多 1 MB。
   打开预览时还会向已连接的 SSH 主机请求 `serve.log` 的末尾。主机先脱敏，桌面再处理一次。超时、未连接、没有空间时跳过，不会自动上传。
   内置插件记的警告和错误也在 `duolo.log` 里（`plugin <id>: …`）；其他插件的日志不收。
 - 脱敏（`duolo_core::redact`）：写日志时去掉密钥和令牌；打包时再去掉路径、网址、邮箱、IP，以及这台电脑上的项目、任务、分支、主机名和用户名。

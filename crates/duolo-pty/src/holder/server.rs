@@ -10,6 +10,7 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+use duolo_core::log::Log;
 use duolo_core::proctree::ProcessTree;
 use duolo_core::UserError;
 use portable_pty::{Child, CommandBuilder, MasterPty};
@@ -17,7 +18,7 @@ use serde::Serialize;
 use serde_json::Value;
 
 use super::place::{UnixListener, UnixStream};
-use super::wire::{self, Ask, Ended, Launch, Listed, Opened, Refusal, Resize, Status};
+use super::wire::{self, Ask, Ended, Launch, Listed, Opened, Refusal, Resize, Status, Took};
 use crate::session::{new_parser, open_pty, process_or_reset, process_tree, Mirror, Size, Terminal};
 use crate::session::{without_cursor_query, CURSOR_REPLY, GRACE, STOP_TIMEOUT, WRITE_CHUNK};
 use crate::status::{Message, Reported, Scanner, QUERY_REPLY};
@@ -44,6 +45,31 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 fn now() -> u64 {
     let since = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default();
     u64::try_from(since.as_millis()).unwrap_or(u64::MAX)
+}
+
+fn ms_since(start: Instant) -> u64 {
+    u64::try_from(start.elapsed().as_millis()).unwrap_or(u64::MAX)
+}
+
+/// The holder's log of starts, `hold-starts.log`: when each terminal was asked for and what starting it took, to tell afterwards which
+/// step an app waited for. Not `hold.log`, where its stderr goes: a log is moved aside once it is big, and what a holder
+/// says at its end would go along. Written on a thread of its own: a disk that hangs is one reason a start may take long.
+struct Notes(Option<Sender<String>>);
+
+impl Notes {
+    fn new(log: Option<Log>) -> Self {
+        let Some(log) = log else { return Self(None) };
+        let (sender, lines) = mpsc::channel::<String>();
+        let id = std::process::id();
+        thread::spawn(move || lines.iter().for_each(|line| log.write(&format!("holder {id}: {line}"))));
+        Self(Some(sender))
+    }
+
+    fn write(&self, line: String) {
+        if let Some(sender) = &self.0 {
+            let _ = sender.send(line);
+        }
+    }
 }
 
 /// What a program printed so far, for an app to show the terminal again.
@@ -196,6 +222,7 @@ struct Held {
     label: Value,
     pid: Option<u32>,
     started: Instant,
+    took: Took,
     tree: ProcessTree,
     /// None once let go ([`Held::close`]).
     master: Mutex<Option<Box<dyn MasterPty + Send>>>,
@@ -209,13 +236,16 @@ struct Held {
 }
 
 impl Held {
-    fn start(id: u64, launch: Launch) -> Result<Arc<Self>, Refusal> {
+    /// `wanted` is asked once more before the program runs.
+    fn start(id: u64, launch: Launch, wanted: impl Fn() -> bool) -> Result<Arc<Self>, Refusal> {
         let failed = |err: anyhow::Error| Refusal {
             not_found: matches!(err.downcast_ref(), Some(UserError::CommandNotFound { .. })),
             message: format!("{err:#}"),
         };
         let size = Size::new(launch.rows, launch.cols);
+        let opening = Instant::now();
         let pair = open_pty(size.to_pty()).map_err(failed)?;
+        let console = ms_since(opening);
         let program = launch.argv.first().cloned().unwrap_or_default();
         let mut cmd = CommandBuilder::from_argv(launch.argv.into_iter().map(Into::into).collect());
         cmd.cwd(&launch.cwd);
@@ -223,7 +253,13 @@ impl Held {
         for (name, value) in &launch.env {
             cmd.env(name, value);
         }
+        // The task's folder may be gone by now.
+        if !wanted() {
+            return Err(Refusal { not_found: false, message: "no longer wanted".into() });
+        }
+        let spawning = Instant::now();
         let child = pair.slave.spawn_command(cmd).map_err(|_| failed(UserError::CommandNotFound { program }.into()))?;
+        let took = Took { console, program: ms_since(spawning) };
         drop(pair.slave);
         let reader = pair.master.try_clone_reader().map_err(failed)?;
         let writer = pair.master.take_writer().map_err(failed)?;
@@ -233,6 +269,7 @@ impl Held {
             label: launch.label,
             pid: child.process_id(),
             started: Instant::now(),
+            took,
             tree: process_tree(child.as_ref()),
             master: Mutex::new(Some(pair.master)),
             input,
@@ -402,6 +439,7 @@ impl Held {
             reported: state.reported,
             working_reports: state.working_reports,
             note: state.note.clone(),
+            took: Some(self.took),
         };
         let mut to = stream.try_clone()?;
         answer(&mut to, Ok(opened))?;
@@ -455,18 +493,31 @@ struct Server {
     held: Mutex<BTreeMap<u64, Arc<Held>>>,
     next: AtomicU64,
     connections: AtomicUsize,
+    notes: Notes,
+}
+
+/// Whether the app at the other end still waits for its answer, before which it sends nothing.
+fn is_there(mut stream: &UnixStream) -> bool {
+    if stream.set_nonblocking(true).is_err() {
+        return true;
+    }
+    let gone = match io::Read::read(&mut stream, &mut [0]) {
+        Ok(read) => read == 0,
+        Err(err) => !matches!(err.kind(), io::ErrorKind::WouldBlock | io::ErrorKind::Interrupted),
+    };
+    !gone && stream.set_nonblocking(false).is_ok()
 }
 
 fn answer(to: &mut UnixStream, result: Result<impl Serialize, Refusal>) -> io::Result<()> {
     wire::send(to, wire::ANSWER, &serde_json::to_vec(&result)?)
 }
 
-/// Holds terminals for the apps connecting to `socket`, until nobody needs it any more.
-pub fn run(socket: &Path, build: &str) -> io::Result<()> {
-    serve(socket, build, LINGER, UNTOLD)
+/// Holds terminals for the apps connecting to `socket`, until nobody needs it any more. What it does is noted in `log`.
+pub fn run(socket: &Path, build: &str, log: Option<Log>) -> io::Result<()> {
+    serve(socket, build, log, LINGER, UNTOLD)
 }
 
-fn serve(socket: &Path, build: &str, linger: Duration, untold: Duration) -> io::Result<()> {
+fn serve(socket: &Path, build: &str, log: Option<Log>, linger: Duration, untold: Duration) -> io::Result<()> {
     let listener = UnixListener::bind(socket)?;
     // On Windows nobody else gets into its folder.
     #[cfg(unix)]
@@ -476,7 +527,9 @@ fn serve(socket: &Path, build: &str, linger: Duration, untold: Duration) -> io::
         held: Mutex::default(),
         next: AtomicU64::new(1),
         connections: AtomicUsize::new(0),
+        notes: Notes::new(log),
     });
+    server.notes.write(format!("listens, build {build}"));
     let accepting = server.clone();
     thread::spawn(move || {
         for stream in listener.incoming() {
@@ -525,13 +578,19 @@ impl Server {
             Ok(Ask::Use) => answer(&mut stream, Ok(())).map(|()| while wire::receive(&mut stream).is_ok() {}),
             Ok(Ask::Start(launch)) => {
                 let id = self.next.fetch_add(1, Ordering::Relaxed);
-                match Held::start(id, launch) {
+                let asked = Instant::now();
+                // Before it starts: should that never end, this line is all there is.
+                self.notes.write(format!("terminal {id}: asked for"));
+                match Held::start(id, launch, || is_there(&stream)) {
                     Ok(held) => {
                         lock(&self.held).insert(id, held.clone());
-                        self.carry(&held, stream, true);
+                        self.carry(&held, stream, Some(asked));
                         Ok(())
                     }
-                    Err(refused) => answer(&mut stream, Err::<(), _>(refused)),
+                    Err(refused) => {
+                        self.notes.write(format!("terminal {id}: not started after {} ms", ms_since(asked)));
+                        answer(&mut stream, Err::<(), _>(refused))
+                    }
                 }
             }
             Ok(Ask::Attach { id, take }) => {
@@ -549,7 +608,7 @@ impl Server {
                             before => {
                                 // First: whoever writes to it holds the lock until this.
                                 before.map(|other| other.shutdown(Shutdown::Both));
-                                self.carry(&held, stream, false);
+                                self.carry(&held, stream, None);
                                 Ok(())
                             }
                         }
@@ -572,14 +631,21 @@ impl Server {
         };
     }
 
-    /// Passes on what the app sends for a terminal until it goes. `new`: it was started for this connection, and goes
-    /// with it unless the app says it has it.
-    fn carry(&self, held: &Arc<Held>, mut stream: UnixStream, new: bool) {
+    /// Passes on what the app sends for a terminal until it goes. `asked`: when it was asked for, if it was started for
+    /// this connection; it then goes with it unless the app says it has it.
+    fn carry(&self, held: &Arc<Held>, mut stream: UnixStream, asked: Option<Instant>) {
         static CONNECTIONS: AtomicU64 = AtomicU64::new(1);
         let connection = CONNECTIONS.fetch_add(1, Ordering::Relaxed);
-        let mut taken = !new;
-        if held.connect(connection, &stream).is_ok() {
-            if new {
+        let mut taken = asked.is_none();
+        let connected = held.connect(connection, &stream).is_ok();
+        if let Some(asked) = asked {
+            let Took { console, program } = held.took;
+            let all = ms_since(asked);
+            self.notes
+                .write(format!("terminal {}: started in {all} ms (console {console}, program {program})", held.id));
+        }
+        if connected {
+            if asked.is_some() {
                 let _ = stream.set_read_timeout(Some(TAKEN_WITHIN));
             }
             while let Ok((kind, body)) = wire::receive(&mut stream) {
@@ -608,6 +674,7 @@ impl Server {
         }
         held.disconnect(connection);
         if !taken {
+            self.notes.write(format!("terminal {}: ended, as the app that asked for it was gone", held.id));
             held.stop();
         }
         // The app that was told how it ended has seen the last of it.
@@ -618,11 +685,19 @@ impl Server {
     }
 }
 
+/// Whether `launch` was started for the app at the other end of `stream`. It is ended again once it `ran`.
+#[cfg(test)]
+pub(super) fn start_for_test(launch: Launch, stream: &UnixStream, ran: impl FnOnce()) -> bool {
+    let started = Held::start(1, launch, || is_there(stream));
+    started.map(|held| (ran(), held.stop())).is_ok()
+}
+
 #[cfg(test)]
 pub(super) fn serve_for_test(root: &Path, build: &str) {
     let socket = super::new_socket(root).unwrap();
     let (bound, build) = (socket.clone(), build.to_string());
-    thread::spawn(move || serve(&bound, &build, Duration::from_millis(400), Duration::from_secs(3)));
+    let log = Log::new(root, "hold-starts.log");
+    thread::spawn(move || serve(&bound, &build, Some(log), Duration::from_millis(400), Duration::from_secs(3)));
     while UnixStream::connect(&socket).is_err() {
         thread::sleep(Duration::from_millis(5));
     }

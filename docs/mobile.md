@@ -521,7 +521,11 @@ Agent 起的开发服务器（`http://localhost:3000`）在手机上也能看：
 
 和桌面端完全一致，规范见 [i18n.md](i18n.md)：
 
-- 语言包只有一份，`locales/*.json` 在编译时原样打包（iOS 是文件夹引用，Android 是 assets），14 种语言，默认跟随系统，设置里可以换。
+- 语言包只有一份，`locales/*.json`，14 种语言，默认跟随系统，设置里可以换。编译时只打包手机端代码用到的文案（`mobile/scripts/phone-locales.mjs`，
+  大多数是电脑端的，全带上两个应用会大很多；iOS 的通知扩展单独一份，只有通知用的几条）。它在代码里找带引号的键，拼出来的键
+  （`"state.\(code)"`、`"state.$code"`）按开头把整组都带上；别的写法找不到，界面上会显示键名，所以键要完整写出来。
+  通知的文案只看 `Push.swift` 和 `DuoloPush/`。编译要用 Node；本机没有 Node 时带上全部文案，CI 上没有就报错。
+- Agent 图标由 `mobile/scripts/gen-agent-icons.mjs` 从插件的 `icon.svg` 生成。iOS 的尺寸一律写成 24：Xcode 会按图标写的尺寸另存位图，写 1024 就存 1024 的。
 - 代码里用 `t("key", …)`，不写死给用户看的句子；手机端专用的键是 `mobile.*`，能复用桌面端的就复用。
 - `cd app && pnpm build` 会检查 Swift 和 Kotlin 里用到的键、占位符，以及 iOS 授权说明是不是最新的。
 - 日期和时长用系统的本地化格式（`RelativeDateTimeFormatter` 等）。

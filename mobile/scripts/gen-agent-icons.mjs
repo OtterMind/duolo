@@ -22,8 +22,11 @@ const icons = JSON.parse(
 const unreadable = Object.keys(icons).filter((id) => !icons[id]);
 if (unreadable.length) throw new Error(`icons the phones can't draw: ${unreadable.join(", ")}`);
 
+// Xcode also packs each icon as pictures of the size it says it is, so it says 24 points, whatever its view box: at 1024
+// they took more room than all the other icons together. It is still drawn from the paths at any size.
+const points = (size, { width, height }) => +((size * 24) / Math.max(width, height)).toFixed(2);
 const ios = ({ width, height, paths }) =>
-  `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${width} ${height}" width="${width}" height="${height}">` +
+  `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${width} ${height}" width="${points(width, { width, height })}" height="${points(height, { width, height })}">` +
   paths
     .map((s) =>
       s.stroke != null

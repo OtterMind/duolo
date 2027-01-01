@@ -20,10 +20,6 @@ targets:
     platform: iOS
     sources:
       - path: Duolo
-      # 语言包只有一份：仓库根目录的 locales，原样打包。
-      - path: ../../locales
-        type: folder
-        buildPhase: resources
       - path: ../../config/public-url.txt
         buildPhase: resources
       - path: ../fonts/MonaSans.ttf
@@ -40,6 +36,11 @@ targets:
       - package: DuoloKit
       # 通知扩展：解开电脑加密的推送内容再显示（见 docs/mobile.md「推送通知」）。
       - target: DuoloPush
+    postBuildScripts:
+      # locales/ is the one copy of every text Duolo shows: the app gets those it uses.
+      - name: Texts
+        basedOnDependencyAnalysis: false
+        script: sh "$SRCROOT/../scripts/phone-locales.sh" ios
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: io.duolo.app
@@ -60,12 +61,13 @@ targets:
     sources:
       - path: DuoloPush
         excludes: ["*.entitlements"]
-      # 扩展按用户在应用里选的语言显示，语言包也要打包一份。
-      - path: ../../locales
-        type: folder
-        buildPhase: resources
     dependencies:
       - package: DuoloKit
+    postBuildScripts:
+      # A notification is shown in the language picked in the app, so the extension has its few texts too.
+      - name: Texts
+        basedOnDependencyAnalysis: false
+        script: sh "$SRCROOT/../scripts/phone-locales.sh" ios-push
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: io.duolo.app.push

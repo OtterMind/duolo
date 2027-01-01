@@ -331,7 +331,8 @@ pub struct Session {
     pid: Arc<OnceLock<u32>>,
     /// What is kept with its holder for the next Duolo ([`Session::keep_note`]).
     note: Mutex<serde_json::Map<String, serde_json::Value>>,
-    started: Instant,
+    /// When its program started; not set while a holder is asked to start it, which may take a while.
+    started: Arc<OnceLock<Instant>>,
     size: Size,
     rules: Rules,
     exit: Option<Exit>,
@@ -403,6 +404,7 @@ impl Session {
         let writer = spawn_writer(writer, Arc::clone(&stopping));
         let process = Process::Own { master: Some(pair.master), child, tree };
         let session = Self::with(process, writer, stopping, spec.size, spec.rules);
+        let _ = session.started.set(Instant::now());
         if let Some(id) = pid {
             let _ = session.pid.set(id);
         }
@@ -426,20 +428,23 @@ impl Session {
         let (size, rules, hook, program) =
             (spec.size, spec.rules.clone(), spec.on_output.clone(), spec.program.clone());
         let session = Self::with(Process::Held(link.clone(), Some(Box::new(spec))), writer, stopping, size, rules);
-        let (output, pid) = (session.output(hook), Arc::clone(&session.pid));
+        let (output, pid, started) = (session.output(hook), Arc::clone(&session.pid), Arc::clone(&session.started));
         thread::Builder::new()
             .name("duolo-pty-reader".into())
             .spawn(move || match link.start(launch) {
                 Ok((reading, writing, opened)) => {
+                    let _ = started.set(Instant::now());
                     if let Some(id) = opened.pid {
                         let _ = pid.set(id);
                     }
                     let _ = connected.send(writing);
                     read_link(reading, &output, &link);
                 }
+                // Stopped meanwhile.
+                Err(_) if link.not_started() => {}
                 Err(err) => {
                     eprintln!("the holder didn't start {program}: {err:#}");
-                    duolo_core::errors::failed("agent.hold", &err);
+                    crate::holder::record_not_started(&err);
                     // At hand for `Session::start_here`, which is called under a lock.
                     duolo_core::process::find_before_start(&program);
                     link.give_up();
@@ -476,7 +481,8 @@ impl Session {
             let _ = session.pid.set(id);
         }
         let age = Duration::from_millis(opened.age);
-        session.started = session.started.checked_sub(age).unwrap_or(session.started);
+        let now = Instant::now();
+        let _ = session.started.set(now.checked_sub(age).unwrap_or(now));
         *session.reported.lock().unwrap_or_else(|p| p.into_inner()) = opened.reported;
         session.working_reports.store(opened.working_reports, Ordering::Relaxed);
         if opened.note["turnOver"] == true {
@@ -508,7 +514,7 @@ impl Session {
             process: Some(process),
             pid: Arc::default(),
             note: Mutex::default(),
-            started: Instant::now(),
+            started: Arc::default(),
             size,
             rules,
             exit: None,
@@ -534,6 +540,11 @@ impl Session {
     /// A holder has it: it goes on when Duolo ends without [`Session::stop`].
     pub fn is_held(&self) -> bool {
         matches!(&self.process, Some(Process::Held(link, _)) if !link.not_started())
+    }
+
+    /// A holder was asked for it and hasn't said yet that it has it. Should Duolo end before it does, it doesn't go on.
+    pub fn is_starting(&self) -> bool {
+        matches!(&self.process, Some(Process::Held(link, _)) if link.is_starting())
     }
 
     /// Keeps `value` with the holder under `name`, for the Duolo that picks the terminal up ([`Session::kept_note`]).
@@ -752,7 +763,7 @@ impl Session {
     }
 
     pub fn started(&self) -> Instant {
-        self.started
+        self.started.get().copied().unwrap_or_else(Instant::now)
     }
 
     pub fn pid(&self) -> Option<u32> {
@@ -770,7 +781,7 @@ impl Session {
                 Some(Process::Held(link, _)) => link.exit(),
                 None => None,
             };
-            self.ran = self.exit.map(|_| self.started.elapsed());
+            self.ran = self.exit.map(|_| self.started().elapsed());
         }
         self.exit
     }
@@ -896,7 +907,7 @@ impl Session {
             return matches!(reported, Reported::Idle | Reported::Done | Reported::Error);
         }
         let (bracketed, blank) = self.with_screen(|s| (s.bracketed_paste(), s.contents().trim().is_empty()));
-        !blank && (bracketed || self.started.elapsed() >= PLAIN_READY_AFTER)
+        !blank && (bracketed || self.started().elapsed() >= PLAIN_READY_AFTER)
     }
 
     /// Ends the agent and everything it started, and waits until they are gone. Takes a moment: not under a lock.

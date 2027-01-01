@@ -57,8 +57,10 @@ impl Engine {
 
     /// Persist resume intent before handing control to an installer that can exit the process.
     pub fn stage_restart(&mut self, previous: RestartMarks) -> Result<RestartMarks> {
-        // Those a holder keeps aren't cut short.
-        let ending = self.sessions.iter().filter(|(_, session)| !session.is_held()).map(|(key, _)| key);
+        // Those a holder keeps aren't cut short. One it is yet to start may not get there before Duolo ends: marked too,
+        // and the next Duolo takes the mark off if it finds it running (`pick_up`).
+        let ending = self.sessions.iter().filter(|(_, session)| !session.is_held() || session.is_starting());
+        let ending = ending.map(|(key, _)| key);
         let running: Vec<AgentKey> = ending.chain(self.chats.keys()).copied().collect();
         let mut marked = Vec::new();
         for key in running {
@@ -70,7 +72,9 @@ impl Engine {
             if role.is_none_or(|role| role == AgentRole::Shell) {
                 continue;
             }
-            marked.push((key, matches!(self.agent_status(key), AgentStatus::Running)));
+            // One that is yet to start was not in the middle of anything.
+            let starting = self.sessions.get(&key).is_some_and(duolo_pty::Session::is_starting);
+            marked.push((key, !starting && matches!(self.agent_status(key), AgentStatus::Running)));
         }
         if marked.is_empty() && previous.agents.is_empty() {
             return Ok(RestartMarks::default());

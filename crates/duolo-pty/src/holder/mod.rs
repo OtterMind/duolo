@@ -14,7 +14,7 @@ mod place;
 mod server;
 mod wire;
 
-pub(crate) use client::Link;
+pub(crate) use client::{record_not_started, Link};
 pub use client::{Holder, Kept};
 pub(crate) use place::UnixStream;
 #[doc(hidden)]
@@ -29,6 +29,7 @@ pub const HOLD_ARG: &str = "__hold";
 
 #[cfg(test)]
 mod tests {
+    use std::io::Write;
     use std::path::Path;
     use std::time::{Duration, Instant};
 
@@ -223,6 +224,101 @@ mod tests {
         here.stop();
     }
 
+    /// A holder that answers what it holds, and a start only after `delay`, if at all. Tells when the app has the
+    /// terminal (true), or its connection ended without (false).
+    fn slow_holder(root: &Path, delay: Option<Duration>) -> (Holder, std::sync::mpsc::Receiver<bool>) {
+        let socket = new_socket(root).unwrap();
+        let listener = place::UnixListener::bind(&socket).unwrap();
+        let (told, taken) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let (mut stream, told) = (stream.unwrap(), told.clone());
+                std::thread::spawn(move || {
+                    let Ok((_, body)) = receive(&mut stream) else { return };
+                    let answer = match serde_json::from_slice(&body).unwrap() {
+                        wire::Ask::Start(_) => match delay {
+                            Some(delay) => {
+                                std::thread::sleep(delay);
+                                json!({ "Ok": { "id": 1, "pid": 4_000_000, "rows": 10, "cols": 40, "age": 0 } })
+                            }
+                            None => return told.send(receive(&mut stream).is_ok()).unwrap(),
+                        },
+                        _ => json!({ "Ok": { "build": "slow", "terminals": [] } }),
+                    };
+                    let _ = stream.write_all(&json_frame(wire::ANSWER, &answer).unwrap());
+                    if delay.is_some() && answer["Ok"]["id"] == 1 {
+                        let _ = told.send(receive(&mut stream).is_ok_and(|(kind, _)| kind == wire::TAKEN));
+                        std::thread::sleep(Duration::from_secs(5));
+                    }
+                });
+            }
+        });
+        (Holder::at(socket), taken)
+    }
+
+    #[test]
+    fn a_slow_start_is_waited_for_and_the_time_runs_from_then() {
+        let dir = tempfile::tempdir().unwrap();
+        // Longer than it takes to ask whether the holder is there.
+        let (holder, taken) = slow_holder(dir.path(), Some(Duration::from_millis(1200)));
+        let asked = Instant::now();
+        let session = Session::spawn_held(spec("sleep 300"), &holder, json!(1)).unwrap();
+        wait_until("it is started", || session.pid().is_some());
+        assert!(taken.recv_timeout(Duration::from_secs(5)).unwrap());
+        assert!(session.is_held() && session.started() >= asked + Duration::from_millis(1200));
+    }
+
+    #[test]
+    fn one_stopped_during_a_slow_start_keeps_nobody_waiting() {
+        let dir = tempfile::tempdir().unwrap();
+        let (holder, taken) = slow_holder(dir.path(), None);
+        let mut session = Session::spawn_held(spec("sleep 300"), &holder, json!(1)).unwrap();
+        let asked = Instant::now();
+        session.stop();
+        assert!(asked.elapsed() < Duration::from_secs(5), "{:?}", asked.elapsed());
+        assert!(!session.is_starting() && !session.is_held());
+        assert!(!taken.recv_timeout(Duration::from_secs(5)).unwrap(), "the holder is told by the connection's end");
+    }
+
+    /// Before its program runs, in a folder that may be gone.
+    #[test]
+    fn a_start_nobody_waits_for_any_more_runs_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        let (socket, ran) = (new_socket(dir.path()).unwrap(), dir.path().join("ran"));
+        let listener = place::UnixListener::bind(&socket).unwrap();
+        let launch = |file: &Path| wire::Launch {
+            argv: ["sh", "-c", "echo > \"$RAN\"; sleep 300"].map(String::from).to_vec(),
+            cwd: dir.path().display().to_string(),
+            env: std::env::vars().chain([("RAN".into(), file.display().to_string())]).collect(),
+            rows: 10,
+            cols: 40,
+            label: json!(1),
+        };
+        let app = place::UnixStream::connect(&socket).unwrap();
+        let (held, _) = listener.accept().unwrap();
+        let runs = || wait_until("it runs", || ran.exists());
+        assert!(server::start_for_test(launch(&ran), &held, runs), "it is waited for");
+        std::fs::remove_file(&ran).unwrap();
+        app.shutdown(std::net::Shutdown::Both).unwrap();
+        assert!(!server::start_for_test(launch(&ran), &held, || {}));
+        std::thread::sleep(Duration::from_millis(300));
+        assert!(!ran.exists());
+    }
+
+    #[test]
+    fn the_log_tells_what_a_start_took() {
+        let dir = tempfile::tempdir().unwrap();
+        let holder = holder(dir.path(), "one");
+        let mut session = Session::spawn_held(spec("sleep 300"), &holder, json!("secret")).unwrap();
+        wait_until("it runs", || session.pid().is_some());
+        let log = || std::fs::read_to_string(dir.path().join("hold-starts.log")).unwrap_or_default();
+        wait_until("the log", || log().contains("terminal 1: started in "));
+        let log = log();
+        assert!(log.contains("listens, build one") && log.contains("terminal 1: asked for"), "{log}");
+        assert!(log.contains("(console ") && !log.contains("secret") && !log.contains("sleep"), "{log}");
+        session.stop();
+    }
+
     #[test]
     fn one_stopped_while_its_holder_is_awaited_does_not_go_on() {
         let dir = tempfile::tempdir().unwrap();
@@ -318,7 +414,7 @@ mod tests {
         let args: Vec<_> = std::env::args().collect();
         if let [_, arg, socket, build] = args.as_slice() {
             if arg == HOLD_ARG {
-                run(Path::new(socket), build).unwrap();
+                run(Path::new(socket), build, None).unwrap();
             }
         }
     }

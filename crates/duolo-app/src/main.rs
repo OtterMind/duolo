@@ -133,11 +133,13 @@ fn hold() {
     duolo_core::process::new_session();
     let mut args = std::env::args_os().skip(2);
     let (Some(socket), Some(build)) = (args.next(), args.next()) else { std::process::exit(2) };
+    let paths = Paths::discover().ok();
     // Its panics too: every agent's terminal ends with it.
-    if let Ok(paths) = Paths::discover() {
-        duolo_core::errors::install(&paths, Program::App);
+    if let Some(paths) = &paths {
+        duolo_core::errors::install(paths, Program::App);
     }
-    if let Err(err) = duolo_engine::kept::run_holder(std::path::Path::new(&socket), &build.to_string_lossy()) {
+    let log = paths.map(|paths| duolo_core::log::Log::new(&paths.logs(), "hold-starts.log"));
+    if let Err(err) = duolo_engine::kept::run_holder(std::path::Path::new(&socket), &build.to_string_lossy(), log) {
         eprintln!("holder: {err}");
         duolo_core::errors::failed("holder.run", &err.into());
         std::process::exit(1);

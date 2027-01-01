@@ -404,7 +404,7 @@ mod tests {
     fn run_holder(root: &Path) {
         let socket = duolo_pty::holder::new_socket(root).unwrap();
         let bound = socket.clone();
-        std::thread::spawn(move || duolo_pty::holder::run(&bound, "test"));
+        std::thread::spawn(move || duolo_pty::holder::run(&bound, "test", None));
         wait_until("the holder", || duolo_pty::holder::listens(&socket));
     }
 
@@ -638,6 +638,38 @@ mod tests {
         let stop = lock(&second).take_shutdown();
         stop();
         assert!(!alive(before), "stopping everything ends it");
+    }
+
+    /// Duolo may end before the holder has it, and then it doesn't go on.
+    #[test]
+    fn one_still_being_started_is_marked_to_resume_until_it_is_picked_up() {
+        let (dir, mut engine, project) = engine("exec sleep 300");
+        let task = engine.create_task(&project, "Export orders").unwrap();
+        let key = engine.writer_key(task).unwrap();
+        let paths = engine.paths().clone();
+        let first = Mutex::new(engine);
+        expect_holder(&first);
+        lock(&first).start_agent(key).unwrap();
+        assert_eq!(lock(&first).prepare_restart().unwrap(), 1);
+        let agent = lock(&first).state().task(task).unwrap().agents[0].clone();
+        assert!(agent.resume_on_start && agent.resume_note.is_none(), "it was not in the middle of anything");
+
+        // It got there after all.
+        run_holder(paths.root());
+        open_holder(&first, Path::new("unused"), "test");
+        let started = pid(&first, key);
+        let leave = lock(&first).take_leave();
+        leave();
+        drop(first);
+        let mut engine = Engine::open(paths).unwrap();
+        engine.set_agent_home(dir.path().join("user-home"));
+        let second = open(engine);
+        assert_eq!(pick_up(&second, true), 1);
+        assert_eq!(pid(&second, key), started);
+        assert!(!lock(&second).state().task(task).unwrap().agents[0].resume_on_start);
+        assert!(lock(&second).resume_after_restart().is_empty(), "never two of it");
+        let stop = lock(&second).take_shutdown();
+        stop();
     }
 
     #[test]

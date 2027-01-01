@@ -98,6 +98,18 @@ pub struct Opened {
     pub working_reports: u64,
     #[serde(default)]
     pub note: Value,
+    /// What starting it took; earlier holders don't say.
+    #[serde(default)]
+    pub took: Option<Took>,
+}
+
+/// The steps of a start that may take long, in milliseconds.
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize)]
+pub struct Took {
+    /// Opening the pseudo terminal: on Windows a program of its own.
+    pub console: u64,
+    /// Starting the program in it.
+    pub program: u64,
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize)]

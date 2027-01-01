@@ -63,6 +63,21 @@ final class AppModel {
         guard let current else { return }
         readingAtByTask["\(current.id)/\(task)"] = at
     }
+
+    /// What was typed for each task and not sent, by computer and task: opening another one, a tap away beside the sidebar,
+    /// doesn't lose it. Lives as long as the app.
+    @ObservationIgnored private var drafts: [String: Draft] = [:]
+    struct Draft {
+        var text = ""
+        var images: [MessageImage] = []
+    }
+
+    func draft(_ task: Int64) -> Draft { current.flatMap { drafts["\($0.id)/\(task)"] } ?? Draft() }
+
+    func keepDraft(_ task: Int64, _ draft: Draft) {
+        guard let current else { return }
+        drafts["\(current.id)/\(task)"] = draft.text.isEmpty && draft.images.isEmpty ? nil : draft
+    }
     /// Queued messages whose images are going up now, and how many are up (`SyncEngine.uploading`).
     private(set) var uploading: [String: Int] = [:]
     /// 要告诉用户的错误，显示几秒。

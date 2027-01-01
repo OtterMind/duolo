@@ -239,6 +239,11 @@ struct TaskView: View {
         .onAppear {
             // Also a page that stayed (Duolo Bot's, under a task): its conversation is read again, from empty.
             restoreTo = model.readingAt(id)
+            if draft.isEmpty && draftImages.isEmpty {
+                let kept = model.draft(id)
+                draft = kept.text
+                draftImages = kept.images
+            }
             model.open(id)
             appearances += 1
         }
@@ -286,6 +291,8 @@ struct TaskView: View {
             }
         }
         #endif
+        .onChange(of: draft) { model.keepDraft(id, .init(text: draft, images: draftImages)) }
+        .onChange(of: draftImages) { model.keepDraft(id, .init(text: draft, images: draftImages)) }
         .onDisappear { model.leave(id) }
     }
 
@@ -1282,8 +1289,10 @@ struct FormFields: View {
                 Group {
                     if q.secret {
                         SecureField(hint, text: words)
+                    } else if q.textInput?.multiline == false {
+                        TextField(hint, text: words)
                     } else {
-                        TextField(hint, text: words, axis: q.textInput?.multiline == false ? .horizontal : .vertical).lineLimit(1...6)
+                        LinesField(label: hint, text: words).lineLimit(1...6)
                     }
                 }
                 .font(.app(15)).padding(12).background(Palette.button, in: .rect(cornerRadius: 12))

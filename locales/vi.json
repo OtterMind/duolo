@@ -912,6 +912,7 @@
   "mobile.pair.confirm": "Kết nối tới {server}?",
   "mobile.pair.connect": "Kết nối",
   "mobile.pair.camera": "Cho phép dùng máy ảnh trong Cài đặt để quét mã.",
+  "mobile.pair.cameraBusy": "Hiện không dùng được máy ảnh. Hãy đóng ứng dụng khác đang dùng máy ảnh hoặc mở Duolo toàn màn hình.",
   "mobile.signIn.title": "Đăng nhập Duolo",
   "mobile.signIn.toConnect": "Đăng nhập để kết nối với {server}",
   "mobile.signIn.google": "Tiếp tục với Google",

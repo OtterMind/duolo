@@ -27,6 +27,7 @@ struct HomeView: View {
     @State private var path: [Route] = []
     @State private var tab = Tab.bot
     @State private var newTask: NewTask?
+    @State private var list = TaskListView.ListState()
     /// The keyboard is up: the tab bar steps aside so the input sits right on it.
     @State private var keyboard = false
     /// Scrolling down the task list slides the tab bar away, a little back up brings it back.
@@ -64,8 +65,7 @@ struct HomeView: View {
                         tab = picked
                         replace([])
                     },
-                    open: open, newTask: { newTask = NewTask() },
-                    closed: { if $0 == openTask { replace([]) } },
+                    list: list, open: open, newTask: { newTask = NewTask() },
                     hide: { toggleSidebar(hidden: true) })
                     .frame(width: 320)
                     .transition(.move(edge: .leading))
@@ -79,6 +79,7 @@ struct HomeView: View {
         .onGeometryChange(for: Bool.self) { $0.safeAreaInsets.bottom >= 20 } action: { overIndicator = $0 }
         .environment(\.showSidebar, wide && sidebarHidden ? { toggleSidebar(hidden: false) } : nil)
         .sheet(item: $newTask) { NewTaskView(initial: $0.text).environment(model) }
+        .modifier(TaskListSheets(state: list) { if $0 == openTask { replace([]) } })
         .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in keyboard = true }
         .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in keyboard = false }
         // Another tab, or back from a task: the tab bar is there again.
@@ -128,7 +129,9 @@ struct HomeView: View {
     /// With a keyboard attached, as on the desktop. Here, not on the buttons: they work with the sidebar hidden too.
     private var shortcuts: some View {
         Group {
-            Button(model.t("sidebar.newTask")) { newTask = NewTask() }.keyboardShortcut("n").disabled(model.defaultProject == nil)
+            // Not over one being written: another would take its place, and what was typed with it.
+            Button(model.t("sidebar.newTask")) { if newTask == nil && !list.sheetOpen { newTask = NewTask() } }
+                .keyboardShortcut("n").disabled(model.defaultProject == nil)
             Button(model.t(sidebarHidden ? "sidebar.show" : "sidebar.hide")) { toggleSidebar(hidden: !sidebarHidden) }.keyboardShortcut("b")
         }
         .opacity(0).accessibilityHidden(true)
@@ -153,15 +156,15 @@ struct HomeView: View {
                 if !keyboard && !wide {
                     let away = barHidden && !voiceOver
                     VStack(spacing: 0) {
-                        if shown != .settings {
-                            AppUpdateReminder()
-                            NotificationReminder()
-                        }
+                        reminders
                         HomeTabBar(tabs: tabs, selected: Binding(get: { shown }, set: { tab = $0 }), overIndicator: overIndicator)
                     }
                     .offset(y: away && !reduceMotion ? 160 : 0).opacity(away && reduceMotion ? 0 : 1)
                     .allowsHitTesting(!away)
                     .animation(.snappy(duration: 0.25), value: away)
+                } else if !keyboard && sidebarHidden {
+                    // The sidebar has them while it's shown.
+                    VStack(spacing: 0) { reminders }.readable()
                 }
             }
             .background(Palette.bg)
@@ -180,6 +183,13 @@ struct HomeView: View {
                     .id(id)
                 }
             }
+        }
+    }
+
+    @ViewBuilder private var reminders: some View {
+        if shown != .settings {
+            AppUpdateReminder()
+            NotificationReminder()
         }
     }
 
@@ -211,13 +221,14 @@ struct HomeView: View {
         case .tasks:
             // Only while it is the tab shown: kept alive under another, its list still moves (a sheet closing, rows coming
             // in), which would hide the bar on a tab with no way to bring it back.
-            TaskListView(open: open, newTask: { newTask = NewTask() }, barHidden: shown == .tasks ? $barHidden : .constant(false))
+            TaskListView(state: list, open: open, newTask: { newTask = NewTask() }, barHidden: shown == .tasks ? $barHidden : .constant(false))
         case .bot:
             if let bot = model.botRow {
                 // "All tasks" under the tasks at work means all of them, whatever project the list picked last.
                 TaskView(id: bot.id, home: TaskView.Home(open: open) {
                     model.choose(project: nil)
                     tab = .tasks
+                    if wide { toggleSidebar(hidden: false) }
                 })
             } else {
                 BotStartView()
@@ -366,9 +377,9 @@ private struct HomeSidebar: View {
     let selected: HomeView.Tab?
     let task: Int64?
     let pick: (HomeView.Tab) -> Void
+    let list: TaskListView.ListState
     let open: (Int64) -> Void
     let newTask: () -> Void
-    let closed: (Int64) -> Void
     let hide: () -> Void
 
     var body: some View {
@@ -387,7 +398,7 @@ private struct HomeSidebar: View {
             }
             .padding(.top, 4).padding(.bottom, 8)
             Palette.line.frame(height: 1)
-            TaskListView(open: open, newTask: newTask, inSidebar: true, selected: task, closed: closed)
+            TaskListView(state: list, open: open, newTask: newTask, inSidebar: true, selected: task)
             AppUpdateReminder()
             NotificationReminder()
         }

@@ -103,6 +103,8 @@ function shoot(html, file, width, height, scale) {
 for (const lang of Object.keys(LANGS).filter((x) => !arg("lang") || x === arg("lang"))) {
   for (const [device, { width, height, scale, slides }] of Object.entries(DEVICES).filter(([x]) => !arg("device") || x === arg("device"))) {
     const dir = join(here, "out", lang, device);
+    // All of them drawn again: none left from before, when there were others, as every picture here is uploaded.
+    if (!arg("only")) rmSync(dir, { recursive: true, force: true });
     mkdirSync(dir, { recursive: true });
     const drawn = slides.map((name, i) => slide(lang, device, name, i));
     slides.forEach((name, i) => {

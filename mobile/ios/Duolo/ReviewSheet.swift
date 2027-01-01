@@ -45,7 +45,7 @@ struct ReviewSheet: View {
                 .onAppear { proxy.scrollTo(reviewer, anchor: .center) }
             }
             if availability.isAvailable {
-                TextField(t("mobile.review.focus"), text: $focus, prompt: Text(t("mobile.review.focusPlaceholder")), axis: .vertical)
+                LinesField(label: t("mobile.review.focus"), text: $focus, prompt: t("mobile.review.focusPlaceholder"))
                     .font(.app(16)).lineLimit(1...4)
                     .padding(12).background(Palette.raised, in: .rect(cornerRadius: 12))
                     .accessibilityLabel(t("mobile.review.focus"))

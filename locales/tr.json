@@ -912,6 +912,7 @@
   "mobile.pair.confirm": "{server} sunucusuna bağlanılsın mı?",
   "mobile.pair.connect": "Bağlan",
   "mobile.pair.camera": "Kodu taramak için Ayarlar'dan kamera erişimine izin verin.",
+  "mobile.pair.cameraBusy": "Kamera şu anda kullanılamıyor. Kamerayı kullanan diğer uygulamaları kapatın veya Duolo'yu tam ekran yapın.",
   "mobile.signIn.title": "Duolo'ya giriş yap",
   "mobile.signIn.toConnect": "{server} sunucusuna bağlanmak için giriş yap",
   "mobile.signIn.google": "Google ile devam et",

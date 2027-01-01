@@ -912,6 +912,7 @@
   "mobile.pair.confirm": "連接到 {server}？",
   "mobile.pair.connect": "連接",
   "mobile.pair.camera": "請在系統設定中允許使用相機，才能掃碼。",
+  "mobile.pair.cameraBusy": "目前無法使用相機。請關閉正在使用相機的其他 App，或將 Duolo 切換為全螢幕。",
   "mobile.signIn.title": "登入 Duolo",
   "mobile.signIn.toConnect": "登入後連接 {server}",
   "mobile.signIn.google": "使用 Google 繼續",

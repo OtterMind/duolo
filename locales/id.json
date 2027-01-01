@@ -912,6 +912,7 @@
   "mobile.pair.confirm": "Hubungkan ke {server}?",
   "mobile.pair.connect": "Hubungkan",
   "mobile.pair.camera": "Izinkan kamera di Pengaturan untuk memindai kode.",
+  "mobile.pair.cameraBusy": "Kamera sedang tidak tersedia. Tutup aplikasi lain yang memakainya, atau tampilkan Duolo dalam layar penuh.",
   "mobile.signIn.title": "Masuk ke Duolo",
   "mobile.signIn.toConnect": "Masuk untuk terhubung ke {server}",
   "mobile.signIn.google": "Lanjutkan dengan Google",

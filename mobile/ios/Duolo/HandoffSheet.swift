@@ -58,10 +58,7 @@ struct HandoffSheet: View {
                         option(t("handoff.fork"), t("handoff.forkNote", ["agent": task.writer.name]), chosen: fork) { fork = true }
                     }
                 }
-                TextField(
-                    t("handoff.request"), text: $request,
-                    prompt: Text(t("handoff.requestPlaceholder")), axis: .vertical
-                )
+                LinesField(label: t("handoff.request"), text: $request, prompt: t("handoff.requestPlaceholder"))
                 .font(.app(16)).lineLimit(2...5)
                 .padding(12).background(Palette.raised, in: .rect(cornerRadius: 12))
                 .accessibilityLabel(t("handoff.request"))

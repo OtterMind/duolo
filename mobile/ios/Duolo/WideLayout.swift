@@ -67,6 +67,20 @@ extension View {
     func readableRows() -> some View { modifier(ReadableRows()) }
 }
 
+/// A field of several lines in a form or a sheet, where Return on an attached keyboard starts a new line (`onReturn`).
+struct LinesField: View {
+    let label: String
+    @Binding var text: String
+    var prompt: String?
+    @FocusState private var focused: Bool
+
+    var body: some View {
+        TextField(label, text: $text, prompt: prompt.map { Text($0) }, axis: .vertical)
+            .focused($focused)
+            .onReturn(focused: $focused)
+    }
+}
+
 private struct ReadableRows: ViewModifier {
     /// On each side; nil (the system's own) where the page is no wider than the rows get.
     @State private var margin: CGFloat?

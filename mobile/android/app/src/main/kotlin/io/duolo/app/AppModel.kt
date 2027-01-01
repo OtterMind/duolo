@@ -165,6 +165,19 @@ class AppModel(private val app: Application, private val reports: ErrorReportQue
         if (at == null) readingAt.remove(key) else readingAt[key] = at
     }
 
+    /** What was typed for each task and not sent, by computer and task: opening another one doesn't lose it. Lives as long as
+     *  the app. */
+    private val drafts = mutableMapOf<Pair<String, Long>, Draft>()
+
+    fun draft(task: Long): Draft = current?.let { drafts[it.id to task] } ?: Draft()
+
+    fun keepDraft(task: Long, draft: Draft) {
+        val key = (current ?: return).id to task
+        if (draft == Draft()) drafts.remove(key) else drafts[key] = draft
+    }
+
+    data class Draft(val text: String = "", val images: List<MessageImage> = emptyList())
+
     /** [seq]: the event at the top of the screen; [offset]: how far it was scrolled past (px); [shown]: how many lines were loaded. */
     data class ReadingAt(val seq: Long, val offset: Int, val shown: Int)
 

@@ -60,12 +60,11 @@ fn an_agent_that_fails_to_start_is_recorded_without_its_words() {
     engine.start_agent(key).unwrap();
     engine.write(key, b"private-input\r").unwrap();
     let deadline = Instant::now() + Duration::from_secs(20);
-    while engine.session(key).is_some_and(|session| session.exited_after().is_none()) {
-        engine.poll_events();
+    while engine.live_agent_count() > 0 {
         assert!(Instant::now() < deadline, "it goes on");
         std::thread::sleep(Duration::from_millis(50));
     }
-    // Relaunch before the next poll would normally drain the previous exit.
+    // Started again before a poll saw that it ended, as a resume that failed may be.
     engine.start_agent(key).unwrap();
     let text = std::fs::read_to_string(&log).unwrap();
     let running = text.lines().find(|line| line.contains("agent.exit.claude")).expect("exit after typing");

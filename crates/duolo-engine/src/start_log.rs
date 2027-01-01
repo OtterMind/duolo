@@ -12,6 +12,7 @@ use duolo_pty::Exit;
 
 use crate::early_exit::EARLY_EXIT;
 use crate::engine::Engine;
+use crate::status::AgentStatus;
 
 /// The most of what an agent said last that goes in the log.
 const SAID_CHARS: usize = 2000;
@@ -172,8 +173,12 @@ impl Engine {
         }
     }
 
-    /// Preserve a pending exit before the next launch replaces the terminal and its launch facts.
+    /// Preserve a pending exit before the next launch replaces the terminal and its launch facts: also one that no poll
+    /// has seen yet.
     pub(crate) fn finish_previous_exit(&mut self, key: AgentKey) {
+        if let AgentStatus::Exited(exit) = self.agent_status(key) {
+            self.note_exit(key, exit);
+        }
         if let Some(i) = self.start_log.exits.iter().position(|(other, ..)| *other == key) {
             let (_, exit, ran) = self.start_log.exits.swap_remove(i);
             self.tell_failed_exit(key, exit, ran);

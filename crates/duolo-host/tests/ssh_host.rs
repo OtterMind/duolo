@@ -205,7 +205,8 @@ fn ssh_keeps_agents_while_nobody_is_connected() {
     let file = json!({ "path": "notes.md", "worktree": "/home/dev/work/wt1" });
     let seen = desktop.call("view_document", file.clone());
     assert_eq!((&seen["path"], &seen["preview"]), (&json!("notes.md"), &json!("markdown")));
-    assert_eq!(seen["text"]["content"], "# Hello\n");
+    // Its lines, joined: without the end of the last one.
+    assert_eq!(seen["text"]["content"], "# Hello");
     assert_eq!(desktop.call("document_version", file), seen["version"]);
     let agent = desktop.call("open_shell", json!({ "task": 1 })).as_u64().unwrap();
     desktop.attach(agent);

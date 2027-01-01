@@ -1990,6 +1990,17 @@ pub fn default_projects_dir() -> PathBuf {
     }
 }
 
+/// [`search_path`], and what `look` saw with it: tests run alongside each other, and some add folders to look in.
+#[cfg(test)]
+fn with_one_path<T>(look: impl Fn() -> T) -> (Option<OsString>, T) {
+    loop {
+        let (before, seen) = (search_path(), look());
+        if search_path() == before {
+            return (before, seen);
+        }
+    }
+}
+
 #[cfg(all(test, unix))]
 mod shell_env_tests {
     use super::*;
@@ -2029,8 +2040,9 @@ mod shell_env_tests {
         assert_eq!(var_os("DUOLO_GONE_TEST"), Some("cached".into()));
         std::env::remove_var("DUOLO_GONE_TEST");
         // PATH too, with the directories Duolo also looks in.
-        let out = command("sh").args(["-c", "printf %s \"$PATH\""]).output().unwrap();
-        assert_eq!(var_os("PATH"), Some(OsString::from(String::from_utf8(out.stdout).unwrap())));
+        let (_, (read, out)) =
+            with_one_path(|| (var_os("PATH"), command("sh").args(["-c", "printf %s \"$PATH\""]).output().unwrap()));
+        assert_eq!(read, Some(OsString::from(String::from_utf8(out.stdout).unwrap())));
     }
 }
 
@@ -2427,7 +2439,8 @@ mod tests {
         // A folder on the user's own PATH stays where they have it.
         let theirs = std::env::split_paths(&base_path()).last().unwrap();
         add_lookup_dirs([theirs.clone()]);
-        assert_eq!(search_path_for(&theirs.join("x")), search_path());
+        let (shared, path) = with_one_path(|| search_path_for(&theirs.join("x")));
+        assert_eq!(path, shared);
     }
 
     #[test]

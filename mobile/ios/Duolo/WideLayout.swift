@@ -56,12 +56,17 @@ extension View {
     func clearsWindowControls() -> some View { modifier(TopRow()) }
 
     /// Where the fold of a screen that isn't lying flat (iPhone Duo) crosses the view from top to bottom, from its leading
-    /// edge; nil where there is none.
+    /// edge; nil where there is none. Xcode 26, which CI builds with, doesn't know the fold: releases are built with 27.1 or
+    /// newer.
     func onFoldChange(_ action: @escaping (CGFloat?) -> Void) -> some View {
+        #if compiler(>=6.4)
         onGeometryChange(for: CGFloat?.self) { view in
             guard #available(iOS 27.1, *) else { return nil }
             return view.reservedRegions(kind: .division).first { $0.isActive && $0.frame.height > $0.frame.width }?.frame.midX
         } action: { action($0) }
+        #else
+        self
+        #endif
     }
 
     /// Return on an attached keyboard in a field of several lines: held with `modifiers` it starts a new line, otherwise it
@@ -95,7 +100,8 @@ private struct TopRow: ViewModifier {
     func body(content: Content) -> some View {
         clear(content)
             .padding(.top, atEdge ? 14 : 0)
-            // A few points: some rows have padding of their own around this.
+            // A few points: some rows have padding of their own around this. In an iPad's window it brings the row level with
+            // the window's buttons.
             .onGeometryChange(for: Bool.self) { (0..<8).contains($0.frame(in: .global).minY) } action: { atEdge = $0 }
     }
 

@@ -432,6 +432,7 @@ jobs:
     needs: draft
     if: ${{ !cancelled() && needs.draft.result != 'failure' && (github.event_name == 'push' || inputs.ios) }}
     # Xcode 27 (macos-latest still has 26): an app built with an older SDK doesn't fill iPhone Duo's inner screen.
+    # Cancelled with no machine after 15 minutes (actions/runner-images#15616): run the job again.
     runs-on: xcode-27
     env:
       TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}

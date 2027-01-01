@@ -99,6 +99,49 @@ fn an_agent_that_fails_to_start_is_recorded_without_its_words() {
     assert!(recorded.contains("agentCantStart") && recorded.contains("exit_1.program.network"), "{recorded}");
     assert!(!recorded.contains("internal") && !recorded.contains("secret-words"), "{recorded}");
     engine.shutdown();
+    drop(engine);
+
+    // Ones that don't ship with Duolo, not named. One set up by hand is counted the same way, whatever it says; one from
+    // the ACP Registry was downloaded and given its command by Duolo, which may be wrong.
+    let listed = r#"
+[chat]
+protocol = "acp"
+only = true
+registry = "private-listed"
+args = ["-c", "echo secret-words >&2; exit 1"]
+"#;
+    for (id, chat, code) in [("private-client", "", "agentCantStart"), ("private-listed", listed, "internal")] {
+        let agent = home.join("agents").join(id);
+        std::fs::create_dir_all(&agent).unwrap();
+        let manifest = format!("schema = 1\nid = \"{id}\"\nname = \"Private\"\ncommand = \"sh\"\n{chat}");
+        std::fs::write(agent.join("agent.toml"), manifest).unwrap();
+        let config = format!("[agents.{id}]\nargs = [\"-c\", \"echo secret-words; sleep 0.5; exit 1\", \"agent\"]\n");
+        std::fs::write(home.join("config.toml"), config).unwrap();
+        let mut engine = Engine::open(paths.clone()).unwrap();
+        engine.set_agent_home(dir.path().join("user-home"));
+        let writer = duolo_core::AgentKind(id.into());
+        let opts = duolo_engine::TaskOptions { writer: Some(writer), ..Default::default() };
+        let task = engine.create_task_with(&project, "Fix the list", &opts).unwrap();
+        engine.start_agent(engine.state().task(task).unwrap().key(0)).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(20);
+        let code = format!("\"code\":\"{code}\"");
+        let recorded = loop {
+            engine.retry_failed_resumes();
+            engine.poll_events();
+            let text = std::fs::read_to_string(&log).unwrap_or_default();
+            let mut lines = text.lines().filter(|line| line.contains("agent.start.custom"));
+            if let Some(line) = lines.find(|line| line.contains(&code)) {
+                break line.to_string();
+            }
+            assert!(Instant::now() < deadline, "no {code} recorded: {text}");
+            std::thread::sleep(Duration::from_millis(50));
+        };
+        assert!(recorded.contains("exit_1.program"), "{recorded}");
+        for private in ["secret-words", "private-"] {
+            assert!(!recorded.contains(private), "{recorded}");
+        }
+        engine.shutdown();
+    }
 }
 
 /// An agent that doesn't ship with Duolo, added by hand: what it is called is the user's.

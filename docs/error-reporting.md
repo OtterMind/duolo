@@ -24,7 +24,7 @@ Rust panic 会先尝试同步写入本地日志，再尝试获取待发队列的
 | Rust panic | `errors::install` 装的 panic hook，桌面应用、命令行、`duolo serve`、内置插件自己的进程都装 | 源码位置、每一帧的模块名和模块内偏移；panic 信息只有在源码里就是固定字符串时才记，拼出来的只留系统错误码（`os error 32`） |
 | 界面异常 | `app/src/lib/errorReport.ts`：`error`、`unhandledrejection`、`ErrorBoundary` | 错误类型、堆栈和组件栈里属于 Duolo 自己脚本的位置 |
 | 命令失败 | `app/src/lib/invoke.ts`：界面调用的命令返回错误时；`errors::failed` 用于后台（写不进文件、Agent 起不来、更新装不上……）、手机发来的命令、命令行的内部错误 | 命令名、`UserError` 错误码；内部错误另记类别（`io.NotFound`），不记原文；用户能处理的错误也带类别（`git.worktree` 是哪个 git 子命令失败）；`plugin_call` 只有内置插件记插件和命令名，装的插件记成 `plugin_call.installed`；主机没连上（`hostNotConnected`）不算命令失败，不记；往已经退出的 Agent 的终端里输入（`write`、`newline` 返回 `agentNotRunning`）也不记；Tauri 自己拒绝的（参数对不上）记成 `internal` / `refused` |
-| Agent 启动失败、聊天中断 | `duolo-engine/src/start_log.rs`：Agent 的进程启动了，随后自己带着错误退出（终端里 10 秒内，聊天模式任何时候）。它不是 Duolo 的命令失败，上一行收不到 | `agent.start.<Agent>` 或 `agent.exit.<Agent>`（用户自己加的 Agent 记成 `custom`），退出码和启动方式（`exit_255.program`；还有 `npm_shim`、`batch`、`through_cmd`）。插件的 `[start].exit_reasons` 认得的原因（断网、它自己的配置写错）用错误码 `agentCantStart`，后面加上原因（`exit_1.program.network`），只计数、不告警。它最后说的几行只写进本机的 `duolo.log` |
+| Agent 启动失败、聊天中断 | `duolo-engine/src/start_log.rs`：Agent 的进程启动了，随后自己带着错误退出（终端里 10 秒内，聊天模式任何时候）。它不是 Duolo 的命令失败，上一行收不到 | `agent.start.<Agent>` 或 `agent.exit.<Agent>`（用户自己加的 Agent 记成 `custom`），退出码和启动方式（`exit_255.program`；还有 `npm_shim`、`batch`、`through_cmd`）。插件的 `[start].exit_reasons` 认得的原因（断网、它自己的配置写错）用错误码 `agentCantStart`，后面加上原因（`exit_1.program.network`），只计数、不告警；用户手动添加的 Agent 认不出原因时也用这个错误码；从 ACP Registry 添加的由 Duolo 下载和生成启动命令，认不出原因时仍用 `internal`（会告警）。它最后说的几行只写进本机的 `duolo.log` |
 | 审阅失败 | `Engine::poll_reviews`：审阅没有得出结论（用户自己停的不算） | `review.<Agent>`，原因是固定的词（`timed_out`、`no_output`、`agent_error`、`not_started`……），错误码 `reviewFailed`，只计数、不告警 |
 | 内置插件 | 插件运行出错由宿主记（`plugin.<id>`，原因是 `crashed.<怎么出的错>`：`exited` 自己退出、`call_timed_out` 调用超时后被停掉、`stopped_reading`、`hooks_timed_out`、`initialize`、`not_started`）；插件自己用 `errors::failure` 记失败的类别 | 固定的名字和类别，如 `plugin.duolo.database.connect`、`mysql.timed_out`；多半是我们的问题的用 `internal`（会告警），密码错、连不上的用 `plain`（只计数） |
 | 原生崩溃 | `duolo-app/src/crashes.rs`：下次启动时读系统写的崩溃报告（macOS 的 `.ips`、Windows 的 `Report.wer`） | 信号或异常码、每一帧的模块名和偏移（Windows 只有出错的那一个地址） |
@@ -47,6 +47,10 @@ Rust panic 会先尝试同步写入本地日志，再尝试获取待发队列的
 每次退出（退出码、运行了多久）；启动失败时屏幕上（聊天模式是 stderr）最后 20 行；列不出模型时它的 stderr 最后 20 行（列表本身不写，里面可能有用户自己配的密钥）；内置插件每次出错的上述事实；命令失败和审阅失败的错误原文（同一个命令的同一种错误 5 分钟写一次）。
 
 - 后台失败只写 `eprintln!` 的话，我们收不到：不该发生的，旁边再加一行 `errors::failed("<名字>", &err)`。网络不通这类平常的事不加。
+- 下载更新失败（`update.download`）先重试，三次都不行才记，原因是 `timed_out`、`dns`、`io.<类别>`、`connect`、`cut_short`、`http_<状态码>`、`signature` 等（`duolo-app/src/updater.rs` 的 `download_failure`）。证书不对、404、签名不符不重试，第一次就记。
+  连不上、超时、连接中断或数据损坏是用户的网络问题，用错误码 `downloadFailed`，只计数、不告警，用户点更新时（`install_update`）也一样；
+  服务器返回的错误（包括 5xx）、证书不对、签名不符用 `internal`，会告警。镜像完全连不上时不会告警，只能从统计里看出来。
+  磁盘满了或配额用完、存不下更新包（`update.save`）用错误码 `diskFull`，只计数、不告警。
 - 同一类错误在一次运行的 `errors.log` 里只写一行。进程最多记 100 类，崩溃优先。已接纳的错误每次都计数，重复的命令失败和界面异常约每秒合并落盘，发送和正常退出前再刷新。
 - 命令失败会带上能确定的 `host`（本机、WSL、SSH、其他远端或 Web）、`host_os`（已连接时的远端系统）、`stage`、`os_error` 和桌面端测到的 `elapsed_ms`。
   `site` 是进入错误处理时的 Duolo 模块和行号，如 `duolo-host.commands:123`。底层库抛错的位置可能更深。

@@ -238,9 +238,13 @@ impl Engine {
         // The words stay in the log on this computer: they may hold a path or what the user wrote.
         let cause = format!("exit_{}.{started}", exit.code);
         // Nothing of Duolo's to fix: counted, with no alert.
-        let reason = self.plugin_of(key).ok().and_then(|plugin| plugin.exit_reason(&said));
+        let plugin = self.plugin_of(key).ok();
+        let reason = plugin.and_then(|plugin| plugin.exit_reason(&said));
+        // One the user set up by hand: Duolo has no adapter for it that could be wrong, and made no command for it.
+        let by_hand = id == "custom" && plugin.is_some_and(|plugin| !plugin.in_acp_registry());
         let (code, cause) = match reason {
             Some(reason) => ("agentCantStart", format!("{cause}.{reason}")),
+            None if by_hand => ("agentCantStart", cause),
             None => ("internal", cause),
         };
         duolo_core::errors::failure_with(&format!("{what}.{id}"), code, Some(&cause), facts);

@@ -1763,6 +1763,11 @@ impl Plugin {
         self.manifest.chat.as_ref().is_some_and(|c| c.registry.iter().any(|r| r == id))
     }
 
+    /// It names an entry of the ACP Registry: one added from there, which Duolo downloads and makes the command of.
+    pub fn in_acp_registry(&self) -> bool {
+        self.manifest.chat.as_ref().is_some_and(|c| !c.registry.is_empty())
+    }
+
     /// Added in Settings → Agents (or from the ACP Registry there), so it can be removed there.
     pub fn is_custom(&self) -> bool {
         self.manifest.added_in_settings

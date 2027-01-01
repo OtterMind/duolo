@@ -437,7 +437,7 @@ pub fn failed(name: &str, err: &anyhow::Error) {
 #[track_caller]
 pub fn failed_with(name: &str, err: &anyhow::Error, mut facts: Vec<Fact>) {
     let user = err.chain().find_map(|e| e.downcast_ref::<UserError>());
-    let os_error = err.chain().find_map(|e| e.downcast_ref::<std::io::Error>()?.raw_os_error());
+    let os_error = err.chain().find_map(|e| innermost(e.downcast_ref()?).raw_os_error());
     facts.extend(os_error.map(|code| ("os_error", code.to_string())));
     failure_with(name, user.map_or("internal", |e| e.code()), cause(err).as_deref(), facts);
 }
@@ -445,7 +445,7 @@ pub fn failed_with(name: &str, err: &anyhow::Error, mut facts: Vec<Fact>) {
 /// [`failed`] for an error that is no `anyhow` one.
 #[track_caller]
 pub fn failed_std(name: &str, err: &(dyn std::error::Error + 'static)) {
-    let io = std::iter::successors(Some(err), |e| e.source()).find_map(|e| e.downcast_ref::<std::io::Error>());
+    let io = io_error(err);
     let cause = io.map(|io| format!("io.{:?}", io.kind()));
     let os_error = io.and_then(|io| io.raw_os_error()).map(|code| ("os_error", code.to_string()));
     failure_with(name, "internal", cause.as_deref(), os_error.into_iter().collect());
@@ -604,6 +604,18 @@ fn git_command(args: &str) -> &'static str {
     "other"
 }
 
+/// The I/O error `err` comes from.
+pub fn io_error<'a>(err: &'a (dyn std::error::Error + 'static)) -> Option<&'a std::io::Error> {
+    std::iter::successors(Some(err), |e| e.source()).find_map(|e| e.downcast_ref()).map(innermost)
+}
+
+/// What an `Other` was put around: a failed TLS handshake comes as one around the reset connection. Its `source`
+/// skips that error and goes on with the source of it.
+fn innermost(io: &std::io::Error) -> &std::io::Error {
+    let inner = io.get_ref().filter(|_| io.kind() == std::io::ErrorKind::Other);
+    inner.and_then(|inner| io_error(inner)).unwrap_or(io)
+}
+
 /// The kind of error at the bottom of `err`, without its text.
 pub fn cause(err: &anyhow::Error) -> Option<String> {
     err.chain().find_map(|e| {
@@ -611,7 +623,7 @@ pub fn cause(err: &anyhow::Error) -> Option<String> {
             return Some(format!("git.{}", git_command(command)));
         }
         if let Some(io) = e.downcast_ref::<std::io::Error>() {
-            return Some(format!("io.{:?}", io.kind()));
+            return Some(format!("io.{:?}", innermost(io).kind()));
         }
         if let Some(json) = e.downcast_ref::<serde_json::Error>() {
             return Some(format!("json.{:?}", json.classify()));
@@ -887,6 +899,10 @@ mod tests {
         let err = anyhow::Error::new(io).context("cannot open /home/someone/secret");
         assert_eq!(cause(&err).as_deref(), Some("io.PermissionDenied"));
         assert_eq!(cause(&anyhow::anyhow!("/home/someone")), None);
+        // Put around another, as a failed TLS handshake is.
+        let reset = std::io::Error::other(std::io::Error::from(std::io::ErrorKind::ConnectionReset));
+        assert_eq!(cause(&anyhow::Error::new(reset)).as_deref(), Some("io.ConnectionReset"));
+        assert_eq!(cause(&anyhow::Error::new(std::io::Error::other("secret"))).as_deref(), Some("io.Other"));
         assert!(is_name("command.create_task"));
         for text in ["/home/someone", "two words", "", "1st"] {
             assert!(!is_name(text), "{text}");

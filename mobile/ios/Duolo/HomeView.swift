@@ -17,6 +17,12 @@ struct HomeView: View {
         case bot, tasks, automations, tokens, settings
     }
 
+    /// A task's page: the numbers of two computers' tasks can be the same.
+    private struct PageID: Hashable {
+        let computer: String?
+        let task: Int64
+    }
+
     /// The new task page; `text` is what was said, to edit before sending.
     struct NewTask: Identifiable {
         let id = UUID()
@@ -129,16 +135,25 @@ struct HomeView: View {
     /// With a keyboard attached, as on the desktop. Here, not on the buttons: they work with the sidebar hidden too.
     private var shortcuts: some View {
         Group {
-            // Not over one being written: another would take its place, and what was typed with it.
-            Button(model.t("sidebar.newTask")) { if newTask == nil && !list.sheetOpen { newTask = NewTask() } }
+            // Not over one being written: another would take its place, and what was typed with it. Nor over any other sheet
+            // or question: it couldn't show then, and would come up once that one closes.
+            Button(model.t("sidebar.newTask")) { if newTask == nil && !UIApplication.shared.isPresenting { newTask = NewTask() } }
                 .keyboardShortcut("n").disabled(model.defaultProject == nil)
             Button(model.t(sidebarHidden ? "sidebar.show" : "sidebar.hide")) { toggleSidebar(hidden: !sidebarHidden) }.keyboardShortcut("b")
         }
         .opacity(0).accessibilityHidden(true)
     }
 
-    /// The tabs' pages, and what opens over them.
+    /// The pages, and with the sidebar hidden the reminders it has while it's shown: under an open task too.
     private var pages: some View {
+        VStack(spacing: 0) {
+            stack
+            if wide && sidebarHidden && !keyboard { VStack(spacing: 0) { reminders }.readable() }
+        }
+    }
+
+    /// The tabs' pages, and what opens over them.
+    private var stack: some View {
         NavigationStack(path: $path) {
             // Every tab stays alive under the one shown, so a draft or a scroll position survives switching.
             ZStack {
@@ -162,9 +177,6 @@ struct HomeView: View {
                     .offset(y: away && !reduceMotion ? 160 : 0).opacity(away && reduceMotion ? 0 : 1)
                     .allowsHitTesting(!away)
                     .animation(.snappy(duration: 0.25), value: away)
-                } else if !keyboard && sidebarHidden {
-                    // The sidebar has them while it's shown.
-                    VStack(spacing: 0) { reminders }.readable()
                 }
             }
             .background(Palette.bg)
@@ -172,9 +184,10 @@ struct HomeView: View {
             .navigationDestination(for: Route.self) { route in
                 // `.id`: a notification tapped with another task open replaces the page at the same depth. SwiftUI would
                 // keep that page and only change its id: no `onAppear`, so the task was never opened (it spun until opened
-                // again), and what was typed for the other task stayed in its input.
+                // again), and what was typed for the other task stayed in its input. The same for another computer's task
+                // with that number.
                 switch route {
-                case .task(let id): TaskView(id: id, back: !wide || path.first != route).id(id)
+                case .task(let id): TaskView(id: id, back: !wide || path.first != route).id(PageID(computer: model.current?.id, task: id))
                 case .automation(let id):
                     AutomationDetailView(id: id) {
                         showAllProjects(for: $0)
@@ -187,7 +200,7 @@ struct HomeView: View {
     }
 
     @ViewBuilder private var reminders: some View {
-        if shown != .settings {
+        if shown != .settings || openTask != nil {
             AppUpdateReminder()
             NotificationReminder()
         }
@@ -230,6 +243,8 @@ struct HomeView: View {
                     tab = .tasks
                     if wide { toggleSidebar(hidden: false) }
                 })
+                // It stays alive under Settings, where the computer is switched: what was typed for one isn't the other's.
+                .id(PageID(computer: model.current?.id, task: bot.id))
             } else {
                 BotStartView()
             }
@@ -673,5 +688,12 @@ struct BotStartView: View {
         // Said: the keyboard goes, and with it back the tab bar.
         composing = false
         Task { await model.tellBot(text, edit: false) }
+    }
+}
+
+private extension UIApplication {
+    /// A sheet, a full screen page or a question is up, whichever page it came from.
+    var isPresenting: Bool {
+        connectedScenes.compactMap { ($0 as? UIWindowScene)?.keyWindow?.rootViewController }.contains { $0.presentedViewController != nil }
     }
 }

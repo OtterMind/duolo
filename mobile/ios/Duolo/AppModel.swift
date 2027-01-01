@@ -78,6 +78,7 @@ final class AppModel {
         guard let current else { return }
         drafts["\(current.id)/\(task)"] = draft.text.isEmpty && draft.images.isEmpty ? nil : draft
     }
+
     /// Queued messages whose images are going up now, and how many are up (`SyncEngine.uploading`).
     private(set) var uploading: [String: Int] = [:]
     /// 要告诉用户的错误，显示几秒。
@@ -568,6 +569,8 @@ final class AppModel {
             current = nil
             select(computers.first)
         }
+        // Nor does what was typed for its tasks stay, now that their pages are gone.
+        drafts = drafts.filter { !$0.key.hasPrefix("\(computer.id)/") }
     }
 
     // MARK: 前后台
@@ -861,8 +864,9 @@ final class AppModel {
         }
     }
 
-    func leave(_ id: Int64) {
-        guard let at = openStack.lastIndex(where: { $0.id == id }) else { return }
+    /// `computer`: the one the page was opened on. Another one's page for the same number may be open by now: not that one.
+    func leave(_ id: Int64, on computer: String?) {
+        guard computer == current?.id, let at = openStack.lastIndex(where: { $0.id == id }) else { return }
         openStack.remove(at: at)
         guard at == openStack.count else { return }
         // The page on top went (a swipe back given up puts the one under it away again): the one now on top goes on.
@@ -1522,8 +1526,9 @@ final class AppModel {
     /// Keeps a picked or taken photo for a message; nil (and says why) when it can't be read.
     func addImage(_ data: Data, draft: [MessageImage] = []) async -> MessageImage? {
         let images = images
-        // Those of messages still waiting to go, and of the one being written, aren't taken out to make room.
-        let waiting = Set(outbox.flatMap { $0.command.images.map(\.id) } + draft.map(\.id))
+        // Those of messages still waiting to go, and of the ones being written (`drafts` too), aren't taken out to make room.
+        let waiting = Set(
+            outbox.flatMap { $0.command.images.map(\.id) } + draft.map(\.id) + drafts.values.flatMap { $0.images.map(\.id) })
         let image = await Task.detached(priority: .userInitiated) { images.add(data, keeping: waiting) }.value
         if image == nil { problem = AppError("imageUnreadable") }
         return image

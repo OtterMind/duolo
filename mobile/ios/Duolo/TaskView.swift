@@ -42,6 +42,8 @@ struct TaskView: View {
     @State private var atEnd = true
     /// Where this conversation was read up to when it was last left (`AppModel.readingAt`), until it's shown again.
     @State private var restoreTo: AppModel.ReadingAt?
+    /// The computer the task was opened on.
+    @State private var computer: String?
     /// Counts the times the page was shown, to go back to `restoreTo` each time.
     @State private var appearances = 0
     /// The line at the top of the screen, kept as it changes (not drawn, so not observed).
@@ -245,6 +247,7 @@ struct TaskView: View {
                 draftImages = kept.images
             }
             model.open(id)
+            computer = model.current?.id
             appearances += 1
         }
         .task(id: row == nil) {
@@ -293,7 +296,7 @@ struct TaskView: View {
         #endif
         .onChange(of: draft) { model.keepDraft(id, .init(text: draft, images: draftImages)) }
         .onChange(of: draftImages) { model.keepDraft(id, .init(text: draft, images: draftImages)) }
-        .onDisappear { model.leave(id) }
+        .onDisappear { model.leave(id, on: computer) }
     }
 
     private var header: some View {

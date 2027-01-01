@@ -67,6 +67,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -151,10 +152,13 @@ fun HomeScreen(
                     overview == null -> Box(Modifier.fillMaxSize(), Alignment.Center) { CircularProgressIndicator(color = palette.green) }
                     shown == HomeTab.Tasks -> TaskListScreen(open = open, newTask = newTask)
                     // "All tasks" under the tasks at work means all of them, whatever project the list picked last.
-                    bot != null -> TaskScreen(bot.id, back = {}, openLocalhost = openLocalhost, home = BotHome(open) {
-                        model.choose(null)
-                        choose(HomeTab.Tasks)
-                    })
+                    // Keyed: what was typed for one computer's bot isn't restored into another's.
+                    bot != null -> key(model.current?.id, bot.id) {
+                        TaskScreen(bot.id, back = {}, openLocalhost = openLocalhost, home = BotHome(open) {
+                            model.choose(null)
+                            choose(HomeTab.Tasks)
+                        })
+                    }
                     else -> BotStartScreen()
                 }
             } }

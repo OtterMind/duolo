@@ -76,7 +76,7 @@ android {
         buildConfig = true
     }
 
-    // 语言包只有一份：仓库根目录的 locales，原样打包到 assets/locales；许可文件也是。
+    // Shared with the desktop and iOS: the texts (see phoneLocales), the terminal page and the licenses.
     sourceSets["main"].assets.srcDir(layout.buildDirectory.dir("sharedAssets"))
     sourceSets["main"].res.srcDir(layout.buildDirectory.dir("sharedRes"))
 
@@ -85,14 +85,35 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
 
-    packaging { resources.excludes += listOf("META-INF/versions/**", "META-INF/*.kotlin_module") }
+    packaging {
+        resources.excludes += listOf("META-INF/versions/**", "META-INF/*.kotlin_module")
+        // Tables of Bouncy Castle's post-quantum signatures, 1.2 MB packed: the app only uses X25519, HKDF and ChaCha20.
+        resources.excludes += "org/bouncycastle/pqc/**"
+    }
 }
 
 kotlin { jvmToolchain(17) }
 
+// locales/ is the one copy of every text Duolo shows: the app gets those it uses (mobile/scripts/phone-locales.mjs).
+val phoneLocales by tasks.registering {
+    val root = rootDir
+    val locales = root.resolve("../../locales")
+    val out = layout.buildDirectory.dir("phoneLocales")
+    inputs.files(locales, root.resolve("app/src/main/kotlin"), root.resolve("core/src/main/kotlin"), root.resolve("../scripts/phone-locales.mjs"))
+    outputs.dir(out)
+    doLast {
+        val windows = System.getProperty("os.name").startsWith("Windows")
+        val run = if (windows) listOf("node", "phone-locales.mjs") else listOf("sh", "phone-locales.sh")
+        val done = ProcessBuilder(run + listOf("android", out.get().asFile.path))
+            .directory(root.resolve("../scripts")).redirectErrorStream(true).start()
+        val said = done.inputStream.bufferedReader().readText().trim()
+        if (done.waitFor() != 0) throw GradleException(said)
+        logger.lifecycle(said)
+    }
+}
 val sharedAssets by tasks.registering(Sync::class) {
     into(layout.buildDirectory.dir("sharedAssets"))
-    from(rootDir.resolve("../../locales")) { into("locales") }
+    from(phoneLocales) { into("locales") }
     // The terminal page (xterm.js), shared with iOS.
     from(rootDir.resolve("../terminal")) { into("terminal") }
     from(rootDir.resolve("../LICENSES.md"), rootDir.resolve("../fonts/OFL.txt"))

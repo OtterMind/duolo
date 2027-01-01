@@ -1,6 +1,7 @@
 import Foundation
 
-/// 多语言。文案和桌面端共用仓库根目录的 locales/*.json（规范见 docs/i18n.md），原样打包进应用。
+/// The texts in every language, shared with the desktop: locales/*.json (docs/i18n.md). The app is packaged with those its
+/// code names (mobile/scripts/phone-locales.mjs), so write keys out in full.
 public struct Localizer: Sendable {
     /// 支持的语言，`name` 用该语言自己的写法。与 app/src/i18n/index.tsx 的 `LOCALES` 一致。
     public static let locales: [(code: String, name: String)] = [

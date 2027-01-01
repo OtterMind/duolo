@@ -1,2 +1,3 @@
-• If you share error reports, Duolo can now tell whether a message failed to send right away or from the queue, and whether your computer was online. Your message stays private.
-• When the report queue fills up, Duolo keeps crash reports first and counts repeated errors by day.
+• iPad: your tasks stay beside the one you have open, in any window size. Keyboard shortcuts work too.
+• What you were typing is kept separately for each task and computer.
+• The app is smaller to download.

@@ -131,6 +131,13 @@ GitHub 网页允许有权限的维护者提前点击发布，草稿发布前请�
 0.2.2 的商店构建 117 在本地打包。后续构建号是这次运行的编号加 101，每次都比上次大；版本号取标签（`v1.2.3` → `1.2.3`，`v1.2.3-rc1` 也是 `1.2.3`，App Store 只认纯数字），手动运行时用 `mobile/ios/project.yml` 里的。
 
 传到 TestFlight 之前，App Store Connect 里要先建好 Bundle ID 为 `io.duolo.app` 的 App。
+App 支持 iPad，商店页面除了 iPhone 截图还要有 13 寸 iPad 的截图，缺了不能提交审核；发布过支持 iPad 的版本以后，苹果不允许再去掉。
+
+商店图片是用 HTML 画的，不是真机截图：`node mobile/store/screenshots/render.mjs`（要装 Chrome），中英文各一套，6.9 寸 iPhone 8 张、13 寸 iPad 6 张，
+放在 `mobile/store/screenshots/out/`（不进仓库）。标题和示例内容在 `copy.mjs`，画出来的界面在 `ui.mjs`（用应用自己的字体、图标和 `locales/` 的文案），
+应用的界面改了要跟着改：苹果要求图片和应用实际的样子一致。画好后用
+`node scripts/ci/app-store-screenshots.mjs --apply` 换到还没提交审核的那个版本上（不加 `--apply` 只查看，密钥和 `app-store.mjs` 的一样）。
+要换图就在发布 Release 之前换：发布后 `app-store.mjs` 会直接送审，送审后不能再改图。上一个版本过审后才能在 App Store Connect 里加下一个版本。
 
 ## Android 版
 

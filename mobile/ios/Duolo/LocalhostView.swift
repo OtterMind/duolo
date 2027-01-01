@@ -22,6 +22,7 @@ struct LocalhostView: View {
                 IconButton(icon: "sync", label: t("mobile.localhost.reload")) { page?.reload() }
             }
             .padding(.horizontal, 8).padding(.vertical, 2)
+            .clearsWindowControls()
             // Swipe down on the address bar to close the web view without blocking text selection or buttons.
             .contentShape(Rectangle())
             .simultaneousGesture(DragGesture(minimumDistance: 12).onEnded { value in

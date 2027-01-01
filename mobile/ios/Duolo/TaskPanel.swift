@@ -128,6 +128,7 @@ struct MergeCommitAsk: Identifiable {
 struct DeliverDialogs: ViewModifier {
     @Environment(AppModel.self) private var model
     @Environment(\.openURL) private var openURL
+    @Environment(\.horizontalSizeClass) private var width
     let task: TaskOverview?
     @Binding var ask: TaskPanelPick?
     @Binding var prOpened: String?
@@ -136,26 +137,38 @@ struct DeliverDialogs: ViewModifier {
     let openPr: (TaskOverview, Bool) -> Void
     let merge: (TaskOverview, Bool, Bool) -> Void
 
+    private var asked: (TaskOverview, TaskPanelPick)? { task.flatMap { task in ask.map { (task, $0) } } }
+
+    private var askTitle: String {
+        model.t(ask == .merge ? "mobile.deliver.mergeTitle" : "mobile.deliver.prTitle", ["branch": task?.branch ?? ""])
+    }
+
+    private func asking(wide: Bool) -> Binding<Bool> {
+        Binding(get: { asked != nil && (width == .regular) == wide }, set: { if !$0 { ask = nil } })
+    }
+
+    @ViewBuilder private func choices(_ task: TaskOverview, _ pick: TaskPanelPick) -> some View {
+        let t = model.t
+        if pick == .merge {
+            Button(t("mobile.deliver.mergePush")) { merge(task, false, true) }
+            Button(t("mobile.deliver.mergeOnly")) { merge(task, false, false) }
+        } else {
+            Button(t("changes.prAction")) { openPr(task, false) }
+            Button(t("changes.prDraft")) { openPr(task, true) }
+        }
+        Button(t("common.cancel"), role: .cancel) {}
+    }
+
+    private func explanation(_ task: TaskOverview, _ pick: TaskPanelPick) -> some View {
+        Text(model.t(pick == .merge ? "mobile.deliver.mergeBody" : "mobile.deliver.prBody"))
+    }
+
     func body(content: Content) -> some View {
         let t = model.t
-        let branch = ["branch": task?.branch ?? ""]
         content
-            .confirmationDialog(
-                ask == .merge ? t("mobile.deliver.mergeTitle", branch) : t("mobile.deliver.prTitle", branch),
-                isPresented: Binding(get: { ask != nil && task != nil }, set: { if !$0 { ask = nil } }), titleVisibility: .visible,
-                presenting: task.flatMap { task in ask.map { (task, $0) } }
-            ) { task, pick in
-                if pick == .merge {
-                    Button(t("mobile.deliver.mergePush")) { merge(task, false, true) }
-                    Button(t("mobile.deliver.mergeOnly")) { merge(task, false, false) }
-                } else {
-                    Button(t("changes.prAction")) { openPr(task, false) }
-                    Button(t("changes.prDraft")) { openPr(task, true) }
-                }
-                Button(t("common.cancel"), role: .cancel) {}
-            } message: { _, pick in
-                Text(t(pick == .merge ? "mobile.deliver.mergeBody" : "mobile.deliver.prBody"))
-            }
+            .confirmationDialog(askTitle, isPresented: asking(wide: false), titleVisibility: .visible, presenting: asked, actions: choices, message: explanation)
+            // On an iPad that would be a bubble pointing at the page's edge, over the sidebar: in the middle instead.
+            .alert(askTitle, isPresented: asking(wide: true), presenting: asked, actions: choices, message: explanation)
             .alert(t("changes.prCreated"), isPresented: Binding(get: { prOpened != nil }, set: { if !$0 { prOpened = nil } })) {
                 if let url = prOpened.flatMap(URL.init(string:)), !(prOpened ?? "").isEmpty {
                     Button(t("mobile.deliver.openPr")) { openURL(url) }

@@ -78,6 +78,8 @@ struct SignInView: View {
                 }
             }
             .padding(.horizontal, compact ? 0 : 24).padding(.vertical, compact ? 0 : 24).padding(.bottom, 16)
+            // A column in the middle of an iPad.
+            .frame(maxWidth: compact ? nil : 460).frame(maxWidth: compact ? nil : .infinity)
             .frame(minHeight: compact ? nil : screen.size.height, alignment: compact ? .top : .center)
         } }
         .scrollDismissesKeyboard(.interactively)

@@ -113,10 +113,7 @@ struct AutomationsView: View {
             case .paused: all.filter { !$0.enabled }
             }
         VStack(spacing: 0) {
-            Text(t("automation.title")).font(.app(17, .semibold)).lineLimit(1)
-                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-                .padding(.horizontal, 16).padding(.top, 4)
-                .accessibilityAddTraits(.isHeader)
+            PageTitle(t("automation.title"))
             if !all.isEmpty {
                 Picker(t("automation.title"), selection: $show) {
                     Text(t("automation.all")).tag(Show.all)
@@ -125,6 +122,7 @@ struct AutomationsView: View {
                 }
                 .pickerStyle(.segmented)
                 .padding(.horizontal, 16).padding(.bottom, 8)
+                .readable()
             }
             // List provides native left/right swipe actions (pause/resume and run now) while keeping the grouped card look.
             List {
@@ -167,6 +165,7 @@ struct AutomationsView: View {
             .listStyle(.insetGrouped)
             .scrollContentBackground(.hidden)
             .contentMargins(.top, 8, for: .scrollContent)
+            .readableRows()
         }
         .background(Palette.bg)
     }
@@ -236,6 +235,7 @@ struct AutomationDetailView: View {
                     Spacer()
                 }
                 .padding(.horizontal, 4)
+                .clearsWindowControls()
                 ScrollView {
                     VStack(alignment: .leading, spacing: 18) {
                         head(a)
@@ -251,6 +251,7 @@ struct AutomationDetailView: View {
                         Text(t("mobile.automation.askBot")).font(.app(14, relativeTo: .subheadline)).foregroundStyle(Palette.muted)
                     }
                     .padding(.horizontal, 16).padding(.bottom, 24)
+                    .readable()
                 }
             }
             .background(Palette.bg)

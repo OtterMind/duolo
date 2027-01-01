@@ -15,6 +15,11 @@ struct TaskListView: View {
     let newTask: () -> Void
     /// Scrolling down hides the home screen's tab bar.
     var barHidden: Binding<Bool> = .constant(false)
+    /// In the sidebar beside an open task (`HomeView`): its search has a shortcut, and the open task's row is marked.
+    var inSidebar = false
+    var selected: Int64?
+    /// A task was closed from here.
+    var closed: (Int64) -> Void = { _ in }
     @State private var searching = false
     @State private var query = ""
     @State private var answering: Answering?
@@ -78,7 +83,7 @@ struct TaskListView: View {
             isPresented: Binding(get: { closing != nil }, set: { if !$0 { closing = nil } }), presenting: closing
         ) { task in
             Button(t("confirm.closeAction"), role: .destructive) {
-                Task { await model.submit(.closeTask(task: task.id)) }
+                Task { if await model.submit(.closeTask(task: task.id)) { closed(task.id) } }
             }
             Button(t("common.cancel"), role: .cancel) {}
         } message: { task in
@@ -95,11 +100,13 @@ struct TaskListView: View {
                 searching = true
                 searchFocused = true
             }
+            .keyboardShortcut(inSidebar ? KeyboardShortcut("f") : nil)
             IconButton(icon: "plus", label: t("sidebar.newTask"), action: newTask)
                 .disabled(model.defaultProject == nil)
         }
         .foregroundStyle(Palette.text)
         .padding(.horizontal, 6).padding(.top, 4)
+        .clearsWindowControls()
     }
 
     /// 标题：全部或正在看的项目，有好几个项目时点了下拉选（和电脑侧边栏同样的顺序）；有任务在等你的项目下面写一行"等你"。
@@ -165,6 +172,7 @@ struct TaskListView: View {
             .frame(minHeight: 44)
         }
         .padding(.horizontal, 16).padding(.top, 4)
+        .clearsWindowControls()
     }
 
     private func heading(_ group: TaskRow.Group, _ count: Int) -> some View {
@@ -244,6 +252,10 @@ struct TaskListView: View {
         let t = model.t
         return Button { open(row.id) } label: { TaskRowView(row: row, showProject: model.currentProject == nil) }
             .buttonStyle(.plain)
+            .accessibilityAddTraits(row.id == selected ? .isSelected : [])
+            .listRowBackground(
+                RoundedRectangle(cornerRadius: 10).fill(row.id == selected ? Palette.raised : Palette.bg)
+                    .padding(.horizontal, 8).background(Palette.bg))
             .swipeActions(edge: .trailing, allowsFullSwipe: false) {
                 Button(t("confirm.closeAction")) { closing = row.task }.tint(Palette.bad)
             }

@@ -25,10 +25,7 @@ struct TokensView: View {
     var body: some View {
         let t = model.t
         VStack(spacing: 0) {
-            Text(t("tokens.title")).font(.app(17, .semibold)).lineLimit(1)
-                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-                .padding(.horizontal, 16).padding(.top, 4)
-                .accessibilityAddTraits(.isHeader)
+            PageTitle(t("tokens.title"))
             Picker(t("tokens.title"), selection: $days) {
                 ForEach(Self.periods, id: \.self) { period in
                     Text(period == 1 ? t("tokens.period.day") : t("tokens.period.days", ["n": "\(period)"])).tag(period)
@@ -36,10 +33,11 @@ struct TokensView: View {
             }
             .pickerStyle(.segmented)
             .padding(.horizontal, 16).padding(.bottom, 8)
+            .readable()
             TabView(selection: $days) {
                 ForEach(Self.periods, id: \.self) { period in
                     ScrollView {
-                        content(for: period).padding(16)
+                        content(for: period).padding(16).readable()
                     }
                     .refreshable { await model.loadTokenUsage(days: period) }
                     .tag(period)

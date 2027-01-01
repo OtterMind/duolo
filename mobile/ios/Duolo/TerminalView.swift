@@ -30,6 +30,7 @@ struct TerminalView: View {
                 ) { screen.setPhoneFit(!screen.phoneFit) }
             }
             .padding(.horizontal, 8).padding(.vertical, 2)
+            .clearsWindowControls()
             Palette.line.frame(height: 1)
             ZStack {
                 TerminalWebView(view: screen.view)
@@ -361,6 +362,7 @@ struct TerminalKeyBar: View {
             }
         }
         .padding(.horizontal, 6).padding(.vertical, 6)
+        .readable()
         .background(Palette.raised)
     }
 }

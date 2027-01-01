@@ -33,13 +33,14 @@ let token = null;
 let tokenAt = 0;
 
 function bearer() {
-  // Tokens last at most 20 minutes; a new one every 10.
+  // Tokens last at most 20 minutes; a new one every 10. Dated a minute back: Apple refuses one from the future, which
+  // is what a clock two seconds fast makes.
   if (!token || Date.now() - tokenAt > 10 * 60 * 1000) {
     const now = Math.floor(Date.now() / 1000);
     const key = env("APPLE_API_KEY_P8");
     token = jwt(
       { alg: "ES256", kid: env("APPLE_API_KEY_ID"), typ: "JWT" },
-      { iss: env("APPLE_API_ISSUER"), iat: now, exp: now + 1200, aud: "appstoreconnect-v1" },
+      { iss: env("APPLE_API_ISSUER"), iat: now - 60, exp: now + 1080, aud: "appstoreconnect-v1" },
       key,
     );
     tokenAt = Date.now();
@@ -47,7 +48,7 @@ function bearer() {
   return token;
 }
 
-async function api(method, path, body) {
+export async function api(method, path, body) {
   const response = await fetch(`https://api.appstoreconnect.apple.com${path}`, {
     method,
     headers: { Authorization: `Bearer ${bearer()}`, "Content-Type": "application/json" },
@@ -58,9 +59,9 @@ async function api(method, path, body) {
   return text ? JSON.parse(text) : {};
 }
 
-const rel = (type, id) => ({ data: { type, id } });
+export const rel = (type, id) => ({ data: { type, id } });
 
-async function appId() {
+export async function appId() {
   const found = await api("GET", `/v1/apps?filter[bundleId]=${BUNDLE_ID}&limit=1`);
   if (!found.data.length) throw new Error(`No app ${BUNDLE_ID}`);
   return found.data[0].id;
@@ -86,7 +87,7 @@ async function waitForBuild(app, version) {
 }
 
 /** States of a version not out yet that can still be changed: only one such version can be there at a time. */
-const EDITABLE = ["PREPARE_FOR_SUBMISSION", "DEVELOPER_REJECTED", "REJECTED", "METADATA_REJECTED", "INVALID_BINARY"];
+export const EDITABLE = ["PREPARE_FOR_SUBMISSION", "DEVELOPER_REJECTED", "REJECTED", "METADATA_REJECTED", "INVALID_BINARY"];
 
 /** The App Store version `version`: the one there, else one not out yet renamed to it (one withdrawn from review), else
  * a new one. */

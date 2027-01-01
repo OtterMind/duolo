@@ -1,5 +1,6 @@
 // The app's screens drawn in HTML, in the app's own font, icons, colors (mobile/ios/Duolo/Theme.swift) and words
-// (locales/*.json). Sizes are the app's points: a phone is 440 × 956, an iPad 1376 × 1032.
+// (locales/*.json). Sizes are the app's points: a phone is 440 × 956, an iPad 1376 × 1032, an iPhone Duo
+// 466 × 678 closed and 951 × 669 open.
 import { readFileSync, readdirSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { COPY, LANGS } from "./copy.mjs";
@@ -152,7 +153,33 @@ export function screens(lang) {
         <div class="kp"><u></u><u></u><u></u></div>${`<div class="tr"><u></u><u></u><u></u><u></u></div>`.repeat(9)}</main></div></div>
       <div class="win duo"><div class="wctl"><i></i><i></i><i></i></div>${title(d.deps, MARK.two)}${depsTalk}<div class="padfoot">${deliver(d.files3, 128, 94)}<div class="input typing">${icon("apps", 18, "color:#A3A3A3")}<span>${d.said.slice(0, LANGS[lang].cjk ? 12 : 26)}<i class="caret"></i></span><a>${icon("arrow-up", 18)}</a></div></div></div></div>`,
   };
-  return { phoneScreens, pops, padScreens };
+
+  // ---- An iPhone Duo's screens: the status is at the right, beside the page, and the page keeps clear of it ----
+  const duoStatus = `<div class="duostatus"><b>9:41</b><svg width="42" height="42" viewBox="0 0 42 42" fill="none"><path d="M5.6 31.500a19 19 0 1 1 30.800 0" stroke="currentColor" stroke-width="3.200" stroke-linecap="round"/><g fill="currentColor" fill-opacity=".4"><circle cx="11" cy="37" r="2"/><circle cx="17.500" cy="39.800" r="2"/><circle cx="24.500" cy="39.800" r="2"/><circle cx="31" cy="37" r="2"/></g></svg>${status.match(/<svg width="17"[\s\S]*?<\/svg>/)[0]}</div><div class="bar"></div>`;
+  const closed = (body) => `<div class="ui duo-ui closed">${duoStatus}<div class="in">${body}</div></div>`;
+  const open = (left, body, over = "") => `<div class="ui duo-ui open">${duoStatus}<div class="cols">${left}<div class="pane">${body}</div></div>${over}</div>`;
+  const botHead = `<div class="bothead"><span></span><div><b>Duolo Bot</b><small>${spinner("#4493F8", 11)} ${t("mobile.crew.active", { count: 2 })} ${icon("chevron-down", 10)}</small></div>${icon("pencil", 19)}</div>`;
+  const shortDeps = `${bubble(d.wantDeps)}${steps(d.ran)}${says(d.depsDone)}<div class="found">${disc("#F85149", "2", 17)} Claude · ${t("review.metaIssues", { n: 2 })}</div>`;
+  const draft = `<div class="input typing">${icon("apps", 18, "color:#A3A3A3")}<span>${d.said.slice(0, LANGS[lang].cjk ? 11 : 20)}<i class="caret"></i></span><a>${icon("arrow-up", 18)}</a></div>`;
+  const closedScreens = {
+    hero: closed(`${botHead}<div class="chat">${bubble(d.wantCsv)}${steps(d.ran)}${says(d.botPlan)}${bubble(d.botAsk2)}${says(d.botGoing)}</div><div class="foot">${input()}${tabbar("bot")}</div>`),
+    ask: closed(`${title(d.csv)}<div class="chat">${bubble(d.wantCsv)}${steps(d.read)}${says(d.csvDone)}</div>`),
+    tasks: closed(`${listHead}<div class="list">${list()}</div><div class="foot">${tabbar("tasks")}</div>`),
+    voice: closed(`${botHead}<div class="chat">${bubble(d.wantCsv)}${steps(d.ran)}${says(d.botPlan)}</div>`),
+    schedule: closed(`<div class="page"><h3>${t("automation.title")}</h3>${seg([t("automation.all"), t("automation.filterLook"), t("automation.paused")], 0)}
+      <div class="card">${auto(MARK.pass, d.audit, d.weekdays, ["#2EA043", "#D29922", "#2EA043"])}${auto(MARK.ask, d.tests, d.nightly, ["#2EA043", "#2EA043", "#D29922"])}</div></div><div class="foot">${tabbar("clock")}</div>`),
+    tokens: closed(`<div class="page"><h3>${t("tokens.title")}</h3>${seg(periods, 1)}${tokens(130)}</div><div class="foot">${tabbar("chart")}</div>`),
+    fold: closed(`${title(d.deps, MARK.two)}<div class="chat">${shortDeps}</div><div class="foot">${draft}</div>`),
+  };
+  const openScreens = {
+    hero: open(side(null, "deps"), `${noBack(d.deps, MARK.two)}<div class="talk">${shortDeps}${bubble(d.fixCi)}${steps(d.edited)}${says(d.ciDone)}</div><div class="padfoot">${deliver(d.files3, 128, 94)}${input(moreHint)}</div>`),
+    fold: open(side(null, "deps"), `${noBack(d.deps, MARK.two)}<div class="talk">${shortDeps}</div><div class="padfoot">${draft}</div>`),
+    ask: open(side(null, "csv"), `${noBack(d.csv)}<div class="talk">${bubble(d.wantCsv)}${steps(d.read)}${says(d.csvDone)}</div><div class="padfoot flush">${prompt}</div>`),
+    review: open(side(null, "deps"), `${noBack(d.deps, MARK.two)}<div class="talk">${shortDeps}</div><div class="padfoot">${input(moreHint)}</div>`,
+      `<div class="veil"></div><div class="padsheet">${sheetHead(t("review.recheck"), t("mobile.review.title"), t("common.done"))}<div class="pad">${reviewBody()}</div></div>`),
+    tokens: open(side("chart"), `<div class="talk tk"><div class="ptitle">${t("tokens.title")}</div>${seg(periods, 1)}${tokens(125)}</div>`),
+  };
+  return { phoneScreens, pops, padScreens, closedScreens, openScreens };
 }
 
 export const UI_CSS = `
@@ -222,4 +249,11 @@ h5{font-size:14.500px;font-weight:600;margin:24px 0 12px!important}h5 span{color
 .web{left:44px;top:62px;width:830px;height:916px;background:#fff}.wb{height:54px;background:#EEF1F5;display:flex;align-items:center;gap:7px;padding:0 20px;color:#59636E;font-size:14px;font-weight:500}.wb i,.wctl i{width:11px;height:11px;border-radius:50%;background:#C6CCD4}.wb span{margin:0 auto;padding-right:50px}.wc{display:flex;height:100%}.wc u{display:block;background:#E6EAEF;border-radius:5px;height:12px}.wc aside{width:180px;border-right:1px solid #EDF0F3;padding:28px 22px;display:flex;flex-direction:column;gap:24px}.wc aside u:nth-child(2){background:#BBD6FF}.wc main{flex:1;padding:28px 30px}.wc h2{width:170px;height:20px;border-radius:6px;background:#CDD4DC}.kp{display:flex;gap:16px;margin:26px 0 18px}.kp u{flex:1;height:84px;border-radius:14px;background:#F1F4F8}.tr{display:grid;grid-template-columns:2fr 3fr 2fr 1fr;gap:34px;padding:22px 0;border-bottom:1px solid #EDF0F3}
 .duo{left:898px;top:62px;width:434px;height:916px;background:#161616}.duo .head{padding-left:92px;grid-template-columns:28px 1fr 64px}.duo .talk{width:auto;padding:18px 24px}.duo .padfoot{width:auto;left:14px;right:14px;margin:0;bottom:18px}.wctl{position:absolute;left:18px;top:20px;display:flex;gap:6px}.wctl i{background:#636366}.duo .head{height:52px;margin-top:0}.duo .bubble{max-width:310px}
 .typing{color:#E4E4E4}.typing a{width:36px;height:36px;border-radius:50%;background:#07C160;color:#04210F;display:flex;align-items:center;justify-content:center;margin-right:-6px}
+.closed{width:466px;height:678px}.open{width:951px;height:669px}
+.duostatus{position:absolute;right:28px;width:42px;z-index:7;display:flex;flex-direction:column;align-items:center;gap:6px}.duostatus b{font:600 16px -apple-system,sans-serif}.duostatus svg+svg{position:absolute;top:39px;left:12px}
+.closed .duostatus{top:81px}.open .duostatus{top:28px}.bar{position:absolute;z-index:7;left:50%;bottom:8px;width:167px;height:5px;margin-left:-83px;border-radius:3px;background:#4A4A4A}.open .bar{width:245px;margin-left:-122px}
+.in{position:absolute;inset:14px 100px 0 0}.closed .chat{padding:14px 8px 14px 24px}.closed .bubble{max-width:270px}.closed .head{padding:0 5px 0 20px}.closed .foot{left:16px;right:0;padding:0;bottom:14px}.closed .listhead{padding-right:4px}.closed .list{height:520px;overflow:hidden}.closed .row{margin-right:4px}
+.closed .page{padding:0 0 0 16px;height:580px;overflow:hidden}.closed .seg span{font-size:12.500px}
+.open .side{padding-top:17px}.open .pane{padding:14px 100px 0 0}.open .talk{width:auto;padding:12px 9px 12px 25px}.open .talk .bubble{max-width:400px}.open .cols .padfoot,.open .cols .padfoot.flush{left:16px;right:100px;width:auto;margin:0;bottom:42px}.open .cols .padfoot.flush{bottom:0}
+.open .padsheet{width:655px;height:auto;top:8px;bottom:0;margin:0 0 0 -327px;border-radius:38px 38px 0 0}.open h5{margin:18px 0 9px!important}.open .tk{padding-top:0}.open .tk .ptitle{padding:8px 0 12px}.open .tk .seg{margin-bottom:16px}.open .tk .rule{margin:14px 0}
 `;

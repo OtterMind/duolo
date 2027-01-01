@@ -18,8 +18,9 @@ import { sleep } from "./lib/stores.mjs";
 
 const OUT = join(dirname(fileURLToPath(import.meta.url)), "../../mobile/store/screenshots/out");
 const LOCALES = ["en-US", "zh-Hans"];
-/** Apple's names for the 6.9" iPhone and the 13" iPad: the sizes the smaller devices are scaled from. */
-const DISPLAYS = { iphone: "APP_IPHONE_67", ipad: "APP_IPAD_PRO_3GEN_129" };
+/** Apple's names for the 6.9" iPhone, the 6.3" one and the 13" iPad: the sizes the smaller devices are scaled from. Its
+ * API has none for iPhone Duo (4.6.1): those pictures are put on by hand in App Store Connect (docs/release.md). */
+const DISPLAYS = { iphone: "APP_IPHONE_67", "iphone-medium": "APP_IPHONE_61", ipad: "APP_IPAD_PRO_3GEN_129" };
 /** The most pictures Apple takes for one device and language. */
 const MOST = 10;
 const PROCESS_WAIT_MS = 10 * 60 * 1000;

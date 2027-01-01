@@ -1,0 +1,46 @@
+name: App Store pictures
+
+# Draws the App Store pictures (mobile/store/screenshots/render.mjs) and puts them on the iOS version being prepared
+# (scripts/ci/app-store-screenshots.mjs), for when the App Store Connect key isn't at hand. Without `apply` it only shows
+# what is there. iPhone Duo's are put on by hand, from this run's artifact (docs/release.md).
+on:
+  workflow_dispatch:
+    inputs:
+      apply:
+        description: Replace the pictures (otherwise only look)
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: app-store-pictures
+  cancel-in-progress: false
+
+jobs:
+  pictures:
+    # A Mac has Chrome, and PingFang for the Chinese pictures.
+    runs-on: macos-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Draw the pictures
+        run: node mobile/store/screenshots/render.mjs
+      - name: Put them on the version being prepared
+        env:
+          APPLY: ${{ inputs.apply }}
+          APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+          APPLE_API_KEY_P8: ${{ secrets.APPLE_API_KEY_P8 }}
+        run: |
+          if [ "$APPLY" = true ]; then node scripts/ci/app-store-screenshots.mjs --apply; else node scripts/ci/app-store-screenshots.mjs; fi
+      # Also the pictures taken off (out/replaced).
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: app-store-pictures
+          path: mobile/store/screenshots/out

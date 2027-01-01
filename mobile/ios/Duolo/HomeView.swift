@@ -40,6 +40,10 @@ struct HomeView: View {
     @State private var barHidden = false
     @State private var overIndicator = true
     @AppStorage("sidebarHidden") private var sidebarHidden = false
+    /// Half open, an iPhone Duo folds between the sidebar and the page, not through what is being read.
+    @State private var fold: CGFloat?
+    /// Too narrow for the sidebar's full width to leave the page enough (an open iPhone Duo held upright).
+    @State private var tight = false
     @Environment(\.horizontalSizeClass) private var width
     @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -73,7 +77,7 @@ struct HomeView: View {
                     },
                     list: list, open: open, newTask: { newTask = NewTask() },
                     hide: { toggleSidebar(hidden: true) })
-                    .frame(width: 320)
+                    .frame(width: fold ?? (tight ? 280 : 320))
                     .transition(.move(edge: .leading))
                 Palette.line.frame(width: 1).ignoresSafeArea()
             }
@@ -83,6 +87,9 @@ struct HomeView: View {
         .background(Palette.bg)
         .background { if wide { shortcuts } }
         .onGeometryChange(for: Bool.self) { $0.safeAreaInsets.bottom >= 20 } action: { overIndicator = $0 }
+        .onGeometryChange(for: Bool.self) { $0.size.width < 720 } action: { tight = $0 }
+        .onFoldChange { fold = $0 }
+        .animation(reduceMotion ? nil : .snappy(duration: 0.25), value: fold)
         .environment(\.showSidebar, wide && sidebarHidden ? { toggleSidebar(hidden: false) } : nil)
         .sheet(item: $newTask) { NewTaskView(initial: $0.text).environment(model) }
         .modifier(TaskListSheets(state: list) { if $0 == openTask { replace([]) } })

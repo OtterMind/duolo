@@ -235,6 +235,8 @@ jobs:
   # 手机端：核心库的测试（含三端共用的契约）和应用能编译。
   ios:
     if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name != github.repository
+    # Not xcode-27, as the release: GitHub often finds no machine for it and cancels the job after 15 minutes
+    # (actions/runner-images#15616). What needs its SDK is left out of this build (`#if compiler` in WideLayout.swift).
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4

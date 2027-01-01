@@ -10,13 +10,34 @@ struct PairView: View {
     @State private var access = false
     /// 在菜单里再加一台时，可以退出。
     var onCancel: (() -> Void)?
+    @Environment(\.horizontalSizeClass) private var width
 
     var body: some View {
         let t = model.t
+        // On an iPad a phone-sized column in the middle, not buttons as wide as the screen far below what they are for.
+        let wide = width == .regular
         VStack(alignment: .leading, spacing: 0) {
             if let onCancel {
-                IconButton(icon: "x", label: t("common.cancel"), action: onCancel).padding(.leading, -12)
+                IconButton(icon: "x", label: t("common.cancel"), action: onCancel).padding(.leading, -12).clearsWindowControls()
             }
+            content.frame(maxWidth: wide ? 440 : nil, maxHeight: wide ? 640 : nil)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+        .padding(.horizontal, 24).padding(.bottom, 16)
+        .background(Palette.bg)
+        .sheet(isPresented: $access) { AccessGuide().environment(model) }
+        .fullScreenCover(isPresented: $scanning) {
+            ScannerView { text in
+                scanning = false
+                found(text)
+            }
+            .environment(model)
+        }
+    }
+
+    private var content: some View {
+        let t = model.t
+        return VStack(alignment: .leading, spacing: 0) {
             Spacer()
             Logo().padding(.bottom, 32)
             Text(t("mobile.pair.title")).font(.app(28, .semibold, relativeTo: .title)).accessibilityAddTraits(.isHeader)
@@ -33,16 +54,6 @@ struct PairView: View {
                 Text(t("mobile.pair.privacy")).font(.app(13, relativeTo: .footnote)).foregroundStyle(Palette.dim)
                     .multilineTextAlignment(.center).frame(maxWidth: .infinity)
             }
-        }
-        .padding(.horizontal, 24).padding(.bottom, 16)
-        .background(Palette.bg)
-        .sheet(isPresented: $access) { AccessGuide().environment(model) }
-        .fullScreenCover(isPresented: $scanning) {
-            ScannerView { text in
-                scanning = false
-                found(text)
-            }
-            .environment(model)
         }
     }
 
@@ -154,7 +165,7 @@ struct ScannerView: View {
                 CameraPreview(found: found).ignoresSafeArea().accessibilityLabel(t("mobile.pair.scan"))
             }
             IconButton(icon: "x", label: t("common.cancel")) { dismiss() }
-                .background(.ultraThinMaterial, in: .circle).padding(12)
+                .background(.ultraThinMaterial, in: .circle).padding(12).clearsWindowControls()
         }
         .task(id: phase) {
             guard phase == .active else { return }
@@ -175,7 +186,8 @@ private struct CameraPreview: UIViewRepresentable {
         let view = PreviewView()
         view.previewLayer.videoGravity = .resizeAspectFill
         view.previewLayer.session = context.coordinator.session
-        context.coordinator.start()
+        // The preview has a connection to turn only once the session has the camera.
+        context.coordinator.start { [weak view] in view?.keepUpright() }
         return view
     }
 
@@ -186,6 +198,27 @@ private struct CameraPreview: UIViewRepresentable {
     final class PreviewView: UIView {
         override class var layerClass: AnyClass { AVCaptureVideoPreviewLayer.self }
         var previewLayer: AVCaptureVideoPreviewLayer { layer as! AVCaptureVideoPreviewLayer }
+        private var rotation: AVCaptureDevice.RotationCoordinator?
+        private var turning: NSKeyValueObservation?
+
+        /// Turns the picture as an iPad is turned: the preview alone stays as the camera sees it, sideways in landscape.
+        func keepUpright() {
+            guard rotation == nil, let camera = AVCaptureDevice.default(for: .video) else { return }
+            let rotation = AVCaptureDevice.RotationCoordinator(device: camera, previewLayer: previewLayer)
+            self.rotation = rotation
+            turn()
+            // Told on the main queue.
+            turning = rotation.observe(\.videoRotationAngleForHorizonLevelPreview) { [weak self] _, _ in
+                MainActor.assumeIsolated { self?.turn() }
+            }
+        }
+
+        private func turn() {
+            guard let angle = rotation?.videoRotationAngleForHorizonLevelPreview, let connection = previewLayer.connection,
+                connection.isVideoRotationAngleSupported(angle)
+            else { return }
+            connection.videoRotationAngle = angle
+        }
     }
 
     /// 会话的开关在自己的队列上做，不卡界面。
@@ -197,7 +230,7 @@ private struct CameraPreview: UIViewRepresentable {
 
         init(found: @escaping @MainActor @Sendable (String) -> Void) { self.found = found }
 
-        func start() {
+        func start(_ started: @escaping @MainActor @Sendable () -> Void) {
             queue.async { [self] in
                 guard let camera = AVCaptureDevice.default(for: .video), let input = try? AVCaptureDeviceInput(device: camera),
                     session.canAddInput(input)
@@ -209,6 +242,7 @@ private struct CameraPreview: UIViewRepresentable {
                 output.setMetadataObjectsDelegate(self, queue: queue)
                 output.metadataObjectTypes = [.qr]
                 session.startRunning()
+                Task { @MainActor in started() }
             }
         }
 

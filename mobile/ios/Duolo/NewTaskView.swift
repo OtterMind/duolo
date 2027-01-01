@@ -110,6 +110,7 @@ struct NewTaskView: View {
                 IconButton(icon: "x", label: t("common.cancel")) { dismiss() }
                 Spacer()
                 Button(t("newTask.startButton"), action: send)
+                    .keyboardShortcut(.return, modifiers: .command)
                     .font(.app(16, .medium)).foregroundStyle(Palette.onGreen).padding(.horizontal, 20).frame(minHeight: 44)
                     .background(Palette.green, in: .capsule).opacity(empty || sending || writerKind.isEmpty || model.preparingImages > 0 ? 0.45 : 1)
                     .disabled(empty || sending || chosen == nil || writerKind.isEmpty || model.preparingImages > 0)
@@ -120,6 +121,7 @@ struct NewTaskView: View {
                     if let quick = quickProject { modeSwitch(quick) }
                     TextField(t("mobile.new.prompt"), text: $prompt, axis: .vertical)
                         .font(.app(17)).lineLimit(4...16).focused($focused)
+                        .onReturn(focused: $focused)
                     if !images.isEmpty || model.preparingImages > 0 { DraftImages(images: $images).padding(.horizontal, -16) }
                     HStack(spacing: 8) {
                         Spacer(minLength: 0)

@@ -12,6 +12,8 @@ struct TaskView: View {
     @Environment(\.dismiss) private var dismiss
     let id: Int64
     var home: Home? = nil
+    /// Back leads somewhere: not for a task picked from the sidebar beside it (`HomeView`).
+    var back = true
 
     @State private var draft = ""
     /// Images going with the next message.
@@ -107,19 +109,23 @@ struct TaskView: View {
             }
             if let row {
                 if welcome { intro } else { conversation(row) }
-                LinkNotice(answering: row.state == .needsYou)
-                if let prompt = row.task.prompt, row.state == .needsYou {
-                    PromptPanel(task: row.task, prompt: prompt, answering: $answering).id(prompt.seq)
-                } else {
-                    // 认不出要选什么：有画面时照着画面按键，没有时（旧版电脑）只能去电脑上答。
-                    if row.state == .needsYou, let screen = row.task.screen {
-                        ScreenPanel(task: row.task, screen: screen)
-                    } else if row.state == .needsYou {
-                        unreadablePrompt
+                Group {
+                    LinkNotice(answering: row.state == .needsYou)
+                    if let prompt = row.task.prompt, row.state == .needsYou {
+                        PromptPanel(task: row.task, prompt: prompt, answering: $answering).id(prompt.seq)
+                    } else {
+                        // What it asks can't be made out: press keys by its screen, or, without one (an older computer), answer
+                        // on the computer.
+                        if row.state == .needsYou, let screen = row.task.screen {
+                            ScreenPanel(task: row.task, screen: screen)
+                        } else if row.state == .needsYou {
+                            unreadablePrompt
+                        }
+                        activity(row)
+                        composer(row)
                     }
-                    activity(row)
-                    composer(row)
                 }
+                .readable()
             } else if !rowGivenUp && (model.link == .connecting || model.link == .connected(computerOnline: true)) {
                 // Opened from a notification before the computer's overview came (a task new since the app last ran):
                 // loading, not gone.
@@ -131,7 +137,7 @@ struct TaskView: View {
         .background(Palette.bg)
         .toolbar(.hidden, for: .navigationBar)
         .swipeDownHidesKeyboard(active: home == nil ? nil : false)
-        .background { if home == nil { Color.clear.enablesInteractivePop() } }
+        .background { if home == nil { Color.clear.enablesInteractivePop(back) } }
         .sheet(isPresented: $showChanges) {
             if let task = row?.task { ChangesSheet(task: task).environment(model).presentationDetents([.large]) }
         }
@@ -286,7 +292,12 @@ struct TaskView: View {
     private var header: some View {
         let t = model.t
         return HStack(spacing: 4) {
-            IconButton(icon: "chevron-left", label: t("mobile.back")) { dismiss() }
+            if back {
+                IconButton(icon: "chevron-left", label: t("mobile.back")) { dismiss() }
+            } else {
+                // Keeps the title in the middle while the sidebar is shown.
+                Color.clear.frame(width: 44, height: 44).overlay { ShowSidebarButton() }
+            }
             Text(row.map { model.title($0.task) } ?? "").font(.app(16, .semibold)).lineLimit(1).frame(maxWidth: .infinity)
                 .accessibilityAddTraits(.isHeader)
             if let row, !isBot { ReviewMark(row: row) { reviewPage = true } }
@@ -306,6 +317,7 @@ struct TaskView: View {
             .disabled(row == nil)
         }
         .padding(.horizontal, 8).padding(.vertical, 2)
+        .clearsWindowControls()
     }
 
     private func conversation(_ row: TaskRow) -> some View {
@@ -456,6 +468,7 @@ struct TaskView: View {
                 }
         }
         .padding(.horizontal, 24).padding(.vertical, 12)
+        .readable()
     }
 
     /// The line above the input saying what comes next, once the agent is done with changes to deliver (`NextStep`).
@@ -527,6 +540,7 @@ struct TaskView: View {
                 }
             }
             .padding(.vertical, 24)
+            .readable()
         }
         .defaultScrollAnchor(.center).scrollBounceBehavior(.basedOnSize)
     }
@@ -774,6 +788,14 @@ struct Composer: View {
         .background(Palette.raised, in: .rect(cornerRadius: 26))
     }
 
+    /// Photos still being made ready go with this message, not the next.
+    private var canSend: Bool { (!trimmed.isEmpty || hasImages) && model.preparingImages == 0 }
+
+    private func sendWords() {
+        send(trimmed)
+        text = ""
+    }
+
     private var input: some View {
         let t = model.t
         return HStack(alignment: .bottom, spacing: 4) {
@@ -793,6 +815,8 @@ struct Composer: View {
             // The field's own prompt, not a text laid over it: it shows by what the field holds, never on top of words.
             TextField(placeholder, text: $text, prompt: prompt, axis: .vertical)
                 .lineLimit(1...6).focused(focused).font(.app(16)).padding(.vertical, 14).padding(.leading, more == nil && images == nil ? 20 : 0)
+                // Return on an attached keyboard sends, with Shift it starts a new line, as on the desktop.
+                .onReturn(startsLineWith: .shift, focused: focused) { if canSend { sendWords() } }
             if trimmed.isEmpty && !hasImages {
                 VoiceButton { said, edit in
                     if edit {
@@ -804,16 +828,12 @@ struct Composer: View {
                 }
                 .frame(width: 44, height: 52)
             } else {
-                Button {
-                    send(trimmed)
-                    text = ""
-                } label: {
+                Button(action: sendWords) {
                     Icon("arrow-up").foregroundStyle(Palette.onGreen).frame(width: 36, height: 36).background(Palette.green, in: .circle)
                         .frame(width: 44, height: 52)
                 }
                 .accessibilityLabel(t("mobile.send"))
-                // Photos still being made ready go with this message, not the next.
-                .disabled(model.preparingImages > 0).opacity(model.preparingImages > 0 ? 0.45 : 1)
+                .disabled(!canSend).opacity(canSend ? 1 : 0.45)
             }
         }
         .padding(.trailing, 4)

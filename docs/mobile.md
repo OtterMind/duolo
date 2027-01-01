@@ -9,7 +9,7 @@ mobile/
   terminal/          手机上画终端的网页（xterm.js 和桥接脚本），iOS 和 Android 打包同一份
                      vendor/ 由 app/scripts/phone-terminal.mjs 生成：转成旧 Android WebView（Chrome 64 起）认得的语法
   ios/DuoloKit/      核心（Swift 包，不依赖界面和第三方库）
-  ios/Duolo/         界面（SwiftUI，iOS 17+）；工程由 XcodeGen 从 project.yml 生成
+  ios/Duolo/         界面（SwiftUI，iOS 17+，iPhone 和 iPad）；工程由 XcodeGen 从 project.yml 生成
   ios/DuoloPush/     通知扩展：解开加密的推送再显示
   android/core/      核心（纯 Kotlin，不依赖 Android）
   android/app/       界面（Compose，Android 8+）
@@ -350,6 +350,16 @@ Agent 起的开发服务器（`http://localhost:3000`）在手机上也能看：
   待跟进（能取消，`cancel_wake`）和需求记录（点开看那份方案的进度）。界面在 `BotSheets.swift`、`BotSheets.kt`，见 [mobile-bot.md](mobile-bot.md)。
   任务行左滑关闭（先确认），在等你选时右滑回答。关闭发出后、电脑还没关掉前，这一行第二行写"正在关闭…"，电脑不在线时写"电脑连上后关闭"。
   "待你确认"的表单提交成功就退回列表，这一件先在本地藏起来（电脑的总览去掉它之前，最多一分钟）。
+- **iPad**（只有 iOS 端；Android 平板还是手机的布局）：支持横竖屏和任意大小的窗口。看的是窗口的宽度（`horizontalSizeClass`），不是机型，
+  拖窄了就是手机的布局。两种布局是同一批页面、同一个导航栈（`HomeView`），窗口变宽变窄时打开的任务、草稿都还在。
+  - **宽窗口**：左边 320 点的侧边栏代替底栏：上面是各格的名字（没有"任务"），下面是任务列表，正在看的那个有底色；右边是点开的内容，
+    点另一个任务直接换掉、不滑入，所以任务页没有返回键。侧边栏可以收起（记在这台设备上），收起后每页标题左边有按钮放回来。
+    关掉正在看的任务回到 Bot 对话；关掉了 Bot 时右边是一个新任务按钮。
+  - 正文最宽 760 点、居中（`readable`、`readableRows`）；"提 PR""合并"的询问在宽窗口里是居中的提示框，因为操作菜单会变成指着页面边缘的气泡。
+  - **窗口的系统按钮**（iPadOS 26 起画在左上角）：每一页最上面一行加 `clearsWindowControls()` 让开，新加的页面也要加。
+  - **外接键盘**：对话里回车发送、⇧↩ 换行；新任务里回车换行、⌘↩ 开始；⌘N 新任务、⌘B 收放侧边栏、⌘F 搜任务（侧边栏显示时）。
+    多行输入框都用 `onReturn`：SwiftUI 在回车**松开**时一律当成提交，按下时怎么处理都拦不住，所以按下时记住这一下是换行还是选词（拼音、日文），
+    提交时再看。直接用 `onSubmit` 会在选词时把没写完的话发出去。屏幕键盘的回车一直是换行。
 - **审阅单独一页**（`ReviewPage.swift`、`ReviewPage.kt`，和电脑的审阅面板对应）：最近一轮的逐条问题（逐条定、勾选后交回）、
   没有逐条问题时的全文和"交回修改"、更早几轮、重新审阅都在这一页。对话里每一轮只留一行（点了打开这一页），任务页标题后面
   是审阅的状态图标（`ReviewMark`，发现问题时数字在图标里），有问题等你定时右上角一个琥珀色角标写着几个；点了打开这一页。
@@ -543,6 +553,8 @@ cd mobile/android && ./gradlew :core:test :app:assembleDebug
 DUOLO_SANDBOX=http://localhost:8788 swift test --package-path mobile/ios/DuoloKit
 DUOLO_SANDBOX=http://localhost:8788 mobile/android/gradlew -p mobile/android :core:test
 ```
+
+iPad 的布局还要看：横竖屏、拖成窄窗口再拖回来、接键盘。
 
 ### 商店审核用的演示工作区
 

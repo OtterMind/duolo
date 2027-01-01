@@ -501,6 +501,7 @@ struct VoiceOverlay: View {
                 .padding(24)
                 .background(Palette.raised, in: UnevenRoundedRectangle(topLeadingRadius: 24, topTrailingRadius: 24))
                 .background(Palette.raised.ignoresSafeArea(edges: .bottom).padding(.top, 40))
+                .readable()
             }
             .foregroundStyle(Palette.text)
             // 按住的时候手指还在下面的按钮上，面板不接触摸。

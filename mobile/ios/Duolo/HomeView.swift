@@ -4,6 +4,9 @@ import SwiftUI
 /// The home screen (docs/mobile.md): tabs along the bottom, the chat with Duolo Bot, the task list, the scheduled tasks, the
 /// tokens used and settings. A task opens over them, and back returns to the tab. With the bot turned off on the computer
 /// there is no Bot tab, with scheduled tasks turned off no tab for them, and with its token usage plugin off none for tokens.
+///
+/// Where the window is wide (an iPad), a sidebar takes the tab bar's place: the tabs and the task list, with what's picked
+/// beside them. The pages are the same ones in both, so a draft or an open task survives the window changing width.
 struct HomeView: View {
     enum Route: Hashable {
         case task(Int64)
@@ -28,8 +31,13 @@ struct HomeView: View {
     @State private var keyboard = false
     /// Scrolling down the task list slides the tab bar away, a little back up brings it back.
     @State private var barHidden = false
+    @State private var overIndicator = true
+    @AppStorage("sidebarHidden") private var sidebarHidden = false
+    @Environment(\.horizontalSizeClass) private var width
     @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private var wide: Bool { width == .regular }
 
     /// The chat with Duolo Bot is the first tab unless the bot is turned off on the computer.
     private var botHome: Bool { model.overview?.dispatchDisabled == false }
@@ -38,54 +46,38 @@ struct HomeView: View {
         (botHome ? [.bot] : []) + [.tasks] + (model.overview?.automationsDisabled == false ? [.automations] : [])
             + (model.tokenUsageOn ? [.tokens] : []) + [.settings]
     }
-    /// The tab shown: Bot's is the task list while the bot is off.
-    private var shown: Tab { tabs.contains(tab) ? tab : .tasks }
+    /// The tab shown: Bot's is the task list while the bot is off. Beside the sidebar, which has the task list, Bot's chat
+    /// stands in for that tab.
+    private var shown: Tab {
+        let picked = tabs.contains(tab) ? tab : .tasks
+        return wide && picked == .tasks && botHome ? .bot : picked
+    }
+    /// The task open on top.
+    private var openTask: Int64? { if case .task(let id) = path.last { id } else { nil } }
 
     var body: some View {
-        NavigationStack(path: $path) {
-            // Every tab stays alive under the one shown, so a draft or a scroll position survives switching.
-            ZStack {
-                ForEach(tabs, id: \.self) { item in
-                    let on = item == shown
-                    page(item).opacity(on ? 1 : 0).allowsHitTesting(on).accessibilityHidden(!on)
-                }
+        HStack(spacing: 0) {
+            if wide && !sidebarHidden {
+                HomeSidebar(
+                    tabs: tabs, selected: openTask == nil ? shown : nil, task: openTask,
+                    pick: { picked in
+                        tab = picked
+                        replace([])
+                    },
+                    open: open, newTask: { newTask = NewTask() },
+                    closed: { if $0 == openTask { replace([]) } },
+                    hide: { toggleSidebar(hidden: true) })
+                    .frame(width: 320)
+                    .transition(.move(edge: .leading))
+                Palette.line.frame(width: 1).ignoresSafeArea()
             }
-            .frame(maxHeight: .infinity)
-            .swipeDownHidesKeyboard(active: keyboard)
-            .enablesInteractivePop()
-            // The tab bar floats over the pages: what scrolls goes on under its glass.
-            .safeAreaInset(edge: .bottom, spacing: 0) {
-                if !keyboard {
-                    let away = barHidden && !voiceOver
-                    VStack(spacing: 0) {
-                        if shown != .settings {
-                            AppUpdateReminder()
-                            NotificationReminder()
-                        }
-                        HomeTabBar(tabs: tabs, selected: Binding(get: { shown }, set: { tab = $0 }))
-                    }
-                    .offset(y: away && !reduceMotion ? 160 : 0).opacity(away && reduceMotion ? 0 : 1)
-                    .allowsHitTesting(!away)
-                    .animation(.snappy(duration: 0.25), value: away)
-                }
-            }
-            .background(Palette.bg)
-            .toolbar(.hidden, for: .navigationBar)
-            .navigationDestination(for: Route.self) { route in
-                // `.id`: a notification tapped with another task open replaces the page at the same depth. SwiftUI would
-                // keep that page and only change its id: no `onAppear`, so the task was never opened (it spun until opened
-                // again), and what was typed for the other task stayed in its input.
-                switch route {
-                case .task(let id): TaskView(id: id).id(id)
-                case .automation(let id):
-                    AutomationDetailView(id: id) {
-                        showAllProjects(for: $0)
-                        path.append(.task($0))
-                    }
-                    .id(id)
-                }
-            }
+            // Listening shows over the input it was started from, not over the sidebar.
+            pages.overlay { VoiceOverlay() }
         }
+        .background(Palette.bg)
+        .background { if wide { shortcuts } }
+        .onGeometryChange(for: Bool.self) { $0.safeAreaInsets.bottom >= 20 } action: { overIndicator = $0 }
+        .environment(\.showSidebar, wide && sidebarHidden ? { toggleSidebar(hidden: false) } : nil)
         .sheet(item: $newTask) { NewTaskView(initial: $0.text).environment(model) }
         .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in keyboard = true }
         .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in keyboard = false }
@@ -100,11 +92,11 @@ struct HomeView: View {
         .onChange(of: model.tokenUsageOn) { _, on in
             if !on && tab == .tokens { tab = .tasks }
         }
-        // A fork from the open task: open the new one on top, so back returns to the first.
+        // A fork from the open task: open the new one on top, so back returns to the first (beside the sidebar, in its place).
         .task(id: model.forkedTask) {
             guard let id = model.forkedTask else { return }
             model.forkedTask = nil
-            path.append(.task(id))
+            if wide { replace([.task(id)]) } else { path.append(.task(id)) }
         }
         // A notification was tapped: open its task, back on all projects if the list showed another one.
         .task(id: model.notificationTask) {
@@ -133,6 +125,64 @@ struct HomeView: View {
         #endif
     }
 
+    /// With a keyboard attached, as on the desktop. Here, not on the buttons: they work with the sidebar hidden too.
+    private var shortcuts: some View {
+        Group {
+            Button(model.t("sidebar.newTask")) { newTask = NewTask() }.keyboardShortcut("n").disabled(model.defaultProject == nil)
+            Button(model.t(sidebarHidden ? "sidebar.show" : "sidebar.hide")) { toggleSidebar(hidden: !sidebarHidden) }.keyboardShortcut("b")
+        }
+        .opacity(0).accessibilityHidden(true)
+    }
+
+    /// The tabs' pages, and what opens over them.
+    private var pages: some View {
+        NavigationStack(path: $path) {
+            // Every tab stays alive under the one shown, so a draft or a scroll position survives switching.
+            ZStack {
+                ForEach(tabs, id: \.self) { item in
+                    let on = item == shown
+                    page(item).opacity(on ? 1 : 0).allowsHitTesting(on).accessibilityHidden(!on)
+                }
+            }
+            .frame(maxHeight: .infinity)
+            .swipeDownHidesKeyboard(active: keyboard)
+            // A task picked from the sidebar has nothing to go back to.
+            .enablesInteractivePop(!wide || path.count > 1 || openTask == nil)
+            // The tab bar floats over the pages: what scrolls goes on under its glass.
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                if !keyboard && !wide {
+                    let away = barHidden && !voiceOver
+                    VStack(spacing: 0) {
+                        if shown != .settings {
+                            AppUpdateReminder()
+                            NotificationReminder()
+                        }
+                        HomeTabBar(tabs: tabs, selected: Binding(get: { shown }, set: { tab = $0 }), overIndicator: overIndicator)
+                    }
+                    .offset(y: away && !reduceMotion ? 160 : 0).opacity(away && reduceMotion ? 0 : 1)
+                    .allowsHitTesting(!away)
+                    .animation(.snappy(duration: 0.25), value: away)
+                }
+            }
+            .background(Palette.bg)
+            .toolbar(.hidden, for: .navigationBar)
+            .navigationDestination(for: Route.self) { route in
+                // `.id`: a notification tapped with another task open replaces the page at the same depth. SwiftUI would
+                // keep that page and only change its id: no `onAppear`, so the task was never opened (it spun until opened
+                // again), and what was typed for the other task stayed in its input.
+                switch route {
+                case .task(let id): TaskView(id: id, back: !wide || path.first != route).id(id)
+                case .automation(let id):
+                    AutomationDetailView(id: id) {
+                        showAllProjects(for: $0)
+                        path.append(.task($0))
+                    }
+                    .id(id)
+                }
+            }
+        }
+    }
+
     @ViewBuilder private func page(_ item: Tab) -> some View {
         switch item {
         case .settings:
@@ -143,6 +193,21 @@ struct HomeView: View {
             TokensView(shown: shown == .tokens)
         case _ where model.overview == nil:
             ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity).background(Palette.bg)
+        case .tasks where wide:
+            // The sidebar has the list: only shown with the bot off and no task open.
+            VStack(spacing: 0) {
+                HStack { ShowSidebarButton(); Spacer() }.frame(minHeight: 44).padding(.horizontal, 6).padding(.top, 4).clearsWindowControls()
+                Button { newTask = NewTask() } label: {
+                    VStack(spacing: 16) {
+                        DuoloGlyph(size: 44).foregroundStyle(Palette.dim)
+                        Text(model.t("sidebar.newTask")).font(.app(16, .medium)).foregroundStyle(Palette.greenText)
+                    }
+                    .padding(24).contentShape(Rectangle())
+                }
+                .buttonStyle(.plain).disabled(model.defaultProject == nil)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+            .background(Palette.bg)
         case .tasks:
             // Only while it is the tab shown: kept alive under another, its list still moves (a sheet closing, rows coming
             // in), which would hide the bar on a tab with no way to bring it back.
@@ -164,10 +229,25 @@ struct HomeView: View {
     private func open(_ id: Int64) {
         if id == model.overview?.bot && botHome {
             tab = .bot
-            path = []
+            replace([])
+        } else if wide {
+            // In place of the one open. Should the window turn narrow, back leads to the list it was picked from.
+            tab = .tasks
+            if openTask != id || path.count > 1 { replace([.task(id)]) }
         } else {
             path.append(.task(id))
         }
+    }
+
+    /// Beside the sidebar the page changes in place, without sliding in.
+    private func replace(_ next: [Route]) {
+        var still = Transaction()
+        still.disablesAnimations = wide
+        withTransaction(still) { path = next }
+    }
+
+    private func toggleSidebar(hidden: Bool) {
+        withAnimation(reduceMotion ? nil : .snappy(duration: 0.25)) { sidebarHidden = hidden }
     }
 
     /// Opens a task from a notification or the scheduled tasks, over the home screen.
@@ -195,6 +275,8 @@ private struct HomeTabBar: View {
     @Environment(AppModel.self) private var model
     let tabs: [HomeView.Tab]
     @Binding var selected: HomeView.Tab
+    /// The system's own bar along the bottom (the home indicator) has its room there.
+    let overIndicator: Bool
 
     var body: some View {
         HStack(spacing: 12) {
@@ -210,16 +292,16 @@ private struct HomeTabBar: View {
             .frame(maxWidth: .infinity, minHeight: 58)
             .glass(Capsule())
         }
-        // A little into the home indicator's space, as the system's own tab bar sits.
-        .padding(.horizontal, 16).padding(.top, 6).padding(.bottom, -20)
+        // A little into the home indicator's space, as the system's own tab bar sits. Without one (a phone with a home
+        // button, an iPad's window that isn't full screen) it would be cut off.
+        .padding(.horizontal, 16).padding(.top, 6).padding(.bottom, overIndicator ? -20 : 8)
     }
 
     private func item(_ tab: HomeView.Tab) -> some View {
-        let t = model.t
         let on = tab == selected
-        let (label, count, note) = describe(tab, t)
+        let (label, count, note) = tab.describe(model, first: tab == tabs.first)
         return Button { selected = tab } label: {
-            icon(tab)
+            tab.icon
                 .frame(width: 24, height: 24)
                 .overlay(alignment: .topTrailing) {
                     if count > 0 {
@@ -241,9 +323,11 @@ private struct HomeTabBar: View {
         .accessibilityValue(note ?? "")
         .accessibilityAddTraits(on ? [.isButton, .isSelected] : .isButton)
     }
+}
 
-    @ViewBuilder private func icon(_ tab: HomeView.Tab) -> some View {
-        switch tab {
+private extension HomeView.Tab {
+    @ViewBuilder var icon: some View {
+        switch self {
         case .bot: DuoloGlyph(size: 26)
         case .tasks: Icon("check-circle", size: 22)
         case .automations: Icon("clock", size: 22)
@@ -252,10 +336,11 @@ private struct HomeTabBar: View {
         }
     }
 
-    /// The tab's name, its number and what that number or dot means for VoiceOver.
-    private func describe(_ tab: HomeView.Tab, _ t: Localizer) -> (String, Int, String?) {
-        let first = tab == tabs.first
-        switch tab {
+    /// The tab's name, its number and what that number or dot means for VoiceOver. `first`: it's the first tab, the one with
+    /// a number.
+    @MainActor func describe(_ model: AppModel, first: Bool) -> (label: String, count: Int, note: String?) {
+        let t = model.t
+        switch self {
         case .bot:
             let n = model.botPending.count
             return (t("mobile.menu.bot"), n, n > 0 ? t("bot.pendingCount", ["n": "\(n)"]) : nil)
@@ -270,6 +355,69 @@ private struct HomeTabBar: View {
         case .settings:
             return (t("settings.title"), 0, nil)
         }
+    }
+}
+
+/// The home screen's left side in a wide window: the tabs by name, then the task list, as the desktop's sidebar.
+private struct HomeSidebar: View {
+    @Environment(AppModel.self) private var model
+    let tabs: [HomeView.Tab]
+    /// The tab shown beside it; nil while a task is.
+    let selected: HomeView.Tab?
+    let task: Int64?
+    let pick: (HomeView.Tab) -> Void
+    let open: (Int64) -> Void
+    let newTask: () -> Void
+    let closed: (Int64) -> Void
+    let hide: () -> Void
+
+    var body: some View {
+        let rows = tabs.filter { $0 != .tasks }
+        VStack(spacing: 0) {
+            VStack(spacing: 2) {
+                if let first = rows.first {
+                    HStack(spacing: 4) {
+                        row(first)
+                        IconButton(icon: "sidebar-collapse", label: model.t("sidebar.hide"), action: hide)
+                    }
+                    .padding(.horizontal, 8)
+                    .clearsWindowControls()
+                }
+                ForEach(rows.dropFirst(), id: \.self) { row($0).padding(.horizontal, 8) }
+            }
+            .padding(.top, 4).padding(.bottom, 8)
+            Palette.line.frame(height: 1)
+            TaskListView(open: open, newTask: newTask, inSidebar: true, selected: task, closed: closed)
+            AppUpdateReminder()
+            NotificationReminder()
+        }
+        .background(Palette.bg)
+    }
+
+    private func row(_ tab: HomeView.Tab) -> some View {
+        let on = tab == selected
+        let (label, count, note) = tab.describe(model, first: tab == tabs.first)
+        return Button { pick(tab) } label: {
+            HStack(spacing: 12) {
+                tab.icon.frame(width: 24, height: 24).foregroundStyle(on ? Palette.green : Palette.muted)
+                Text(tab == .bot ? model.t("bot.name") : label).font(.app(16, on ? .semibold : .medium)).foregroundStyle(Palette.text).lineLimit(1)
+                Spacer(minLength: 4)
+                if count > 0 {
+                    Text(count > 99 ? "99+" : "\(count)").font(.app(12, .semibold, relativeTo: .caption)).foregroundStyle(Palette.bg)
+                        .padding(.horizontal, 6).frame(minWidth: 20, minHeight: 20).background(Palette.wait, in: .capsule)
+                } else if note != nil {
+                    Circle().fill(Palette.wait).frame(width: 8, height: 8)
+                }
+            }
+            .padding(.horizontal, 10).frame(minHeight: 44)
+            .background(on ? Palette.raised : .clear, in: .rect(cornerRadius: 10))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(label)
+        .accessibilityValue(note ?? "")
+        .accessibilityAddTraits(on ? [.isButton, .isSelected] : .isButton)
     }
 }
 
@@ -354,14 +502,20 @@ struct SwipeDownHidesKeyboard: ViewModifier {
 /// Locates the enclosing `UINavigationController` via the `UIView` responder chain once attached to a window and
 /// installs `InteractivePopHook` on it.
 private struct InteractivePopInstaller: UIViewRepresentable {
+    /// Whether the page on top has one to go back to.
+    let allowed: Bool
+
     func makeUIView(context: Context) -> ProbeView { ProbeView() }
     func updateUIView(_ view: ProbeView, context: Context) {
+        view.allowed = allowed
         view.install()
         // SwiftUI can re-hide the navigation bar asynchronously during a push; re-apply on the next runloop tick.
         DispatchQueue.main.async { [weak view] in view?.install() }
     }
 
     final class ProbeView: UIView {
+        var allowed = true
+
         override func didMoveToWindow() {
             super.didMoveToWindow()
             if window != nil {
@@ -375,7 +529,7 @@ private struct InteractivePopInstaller: UIViewRepresentable {
             while let current = responder {
                 let found = (current as? UINavigationController) ?? (current as? UIViewController)?.navigationController
                 if let found {
-                    InteractivePopHook.install(on: found)
+                    InteractivePopHook.install(on: found, allowed: allowed)
                     return
                 }
                 responder = current.next
@@ -391,8 +545,9 @@ private struct InteractivePopInstaller: UIViewRepresentable {
 private final class InteractivePopHook: NSObject, UIGestureRecognizerDelegate {
     private static var assocKey: UInt8 = 0
     private weak var nav: UINavigationController?
+    private var allowed = true
 
-    static func install(on nav: UINavigationController) {
+    static func install(on nav: UINavigationController, allowed: Bool) {
         let hook: InteractivePopHook
         if let existing = objc_getAssociatedObject(nav, &assocKey) as? InteractivePopHook {
             hook = existing
@@ -401,6 +556,7 @@ private final class InteractivePopHook: NSObject, UIGestureRecognizerDelegate {
             hook.nav = nav
             objc_setAssociatedObject(nav, &assocKey, hook, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
         }
+        hook.allowed = allowed
         var pops = [nav.interactivePopGestureRecognizer]
         if #available(iOS 26, *) { pops.append(nav.interactiveContentPopGestureRecognizer) }
         for case let pop? in pops {
@@ -410,7 +566,7 @@ private final class InteractivePopHook: NSObject, UIGestureRecognizerDelegate {
     }
 
     func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
-        guard let nav, nav.viewControllers.count > 1, nav.presentedViewController == nil, nav.transitionCoordinator == nil
+        guard allowed, let nav, nav.viewControllers.count > 1, nav.presentedViewController == nil, nav.transitionCoordinator == nil
         else { return false }
         // For iOS 26's full-screen content pop gesture, only begin on clear rightward drags so vertical scroll wins cleanly.
         if let pan = gestureRecognizer as? UIPanGestureRecognizer, !(gestureRecognizer is UIScreenEdgePanGestureRecognizer) {
@@ -443,8 +599,8 @@ extension View {
         modifier(SwipeDownHidesKeyboard(active: active))
     }
 
-    func enablesInteractivePop() -> some View {
-        background(InteractivePopInstaller().frame(width: 0, height: 0).allowsHitTesting(false))
+    func enablesInteractivePop(_ allowed: Bool = true) -> some View {
+        background(InteractivePopInstaller(allowed: allowed).frame(width: 0, height: 0).allowsHitTesting(false))
     }
 }
 
@@ -462,12 +618,12 @@ struct BotStartView: View {
         let saying = model.botIntent?.say ?? ""
         VStack(spacing: 0) {
             BotHomeHeader()
-            ScrollView { BotIntro().padding(.vertical, 24) }.defaultScrollAnchor(.center).scrollBounceBehavior(.basedOnSize)
+            ScrollView { BotIntro().padding(.vertical, 24).readable() }.defaultScrollAnchor(.center).scrollBounceBehavior(.basedOnSize)
                 .scrollDismissesKeyboard(.interactively)
                 // The tab bar is away while the keyboard is up: a tap off the input brings it back.
                 .simultaneousGesture(TapGesture().onEnded { composing = false })
-            if !saying.isEmpty { Bubble(text: saying).opacity(0.6).padding(.horizontal, 24).padding(.bottom, 8) }
-            LinkNotice()
+            if !saying.isEmpty { Bubble(text: saying).opacity(0.6).padding(.horizontal, 24).padding(.bottom, 8).readable() }
+            LinkNotice().readable()
             VStack(spacing: 10) {
                 if saying.isEmpty {
                     BotSuggestions(say: say) { text in
@@ -479,6 +635,7 @@ struct BotStartView: View {
                 Composer(text: $draft, focused: $composing, placeholder: t("bot.placeholder"), more: { moreOpen = true }, moreLabel: t("bot.panelCan")) { say($0) }
             }
             .padding(.horizontal, 16).padding(.top, 4).padding(.bottom, 8)
+            .readable()
         }
         .background(Palette.bg)
         .toolbar(.hidden, for: .navigationBar)

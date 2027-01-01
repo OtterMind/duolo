@@ -94,7 +94,6 @@ struct RootView: View {
         }
         .foregroundStyle(Palette.text)
         .font(.app(16))
-        .overlay { VoiceOverlay() }
         .overlay(alignment: .top) { ProblemBanner() }
         .onChange(of: model.pendingPairing?.code, initial: true) { _, _ in
             showSheet = nextSheet != .none
@@ -169,6 +168,7 @@ struct ProblemBanner: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .background(Palette.raised, in: .rect(cornerRadius: 16))
                 .overlay(RoundedRectangle(cornerRadius: 16).stroke(Palette.line))
+                .frame(maxWidth: 560)
                 .padding(.horizontal, 16)
                 .offset(y: min(0, dragY))
                 .transition(.move(edge: .top).combined(with: .opacity))

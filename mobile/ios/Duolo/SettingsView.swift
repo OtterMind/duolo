@@ -18,10 +18,7 @@ struct SettingsView: View {
         @Bindable var model = model
         let t = model.t
         VStack(spacing: 0) {
-            Text(t("settings.title")).font(.app(17, .semibold)).lineLimit(1)
-                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-                .padding(.horizontal, 16).padding(.top, 4)
-                .accessibilityAddTraits(.isHeader)
+            PageTitle(t("settings.title"))
             Form {
                 Section(t("mobile.menu.computers")) {
                     ForEach(model.computers) { computerRow($0) }
@@ -87,6 +84,7 @@ struct SettingsView: View {
                     Text(t("mobile.settings.version", ["version": Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? ""]))
                 }
             }
+            .readableRows()
         }
         // Form supplies its own grouped surfaces, independent of the desktop palette.
         .foregroundStyle(Color.primary)

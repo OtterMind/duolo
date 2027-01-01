@@ -59,15 +59,17 @@ struct BotHomeHeader: View {
     var crew: (() -> Void)? = nil
     /// The keyboard is up: back, on the left, puts it away (the tab bar is away meanwhile).
     @State private var keyboard = false
+    @Environment(\.horizontalSizeClass) private var width
 
     var body: some View {
         let t = model.t
         HStack(spacing: 0) {
             // Keeps the name in the middle across from the pencil.
-            if keyboard {
+            // Beside the sidebar there is no tab bar to bring back.
+            if keyboard && width != .regular {
                 IconButton(icon: "chevron-left", label: t("mobile.hideKeyboard")) { hideKeyboard() }
             } else {
-                Color.clear.frame(width: 44, height: 44)
+                Color.clear.frame(width: 44, height: 44).overlay { ShowSidebarButton() }
             }
             title.frame(maxWidth: .infinity)
             if let newConversation {
@@ -77,6 +79,7 @@ struct BotHomeHeader: View {
             }
         }
         .padding(.horizontal, 6).padding(.top, 2).padding(.bottom, 4)
+        .clearsWindowControls()
         .overlay(alignment: .bottom) { Palette.line.frame(height: 0.5) }
         .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in keyboard = true }
         .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in keyboard = false }

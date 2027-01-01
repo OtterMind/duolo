@@ -100,7 +100,9 @@ public struct Notice: Codable, Hashable, Sendable {
         }
     }
 
-    /// 通知上显示的标题和正文。规则和 Android 一致，样例在 mobile/contract/behavior.json 的 `notifications`。
+    /// The title and body a notification shows. Same rules as Android; examples in mobile/contract/behavior.json
+    /// (`notifications`). The notification extension is packaged with the texts named in this file only
+    /// (mobile/scripts/phone-locales.mjs): name them here, not in a helper elsewhere.
     public func display(_ t: Localizer) -> (title: String, body: String) {
         if reason == "private" { return ("Duolo", t("mobile.push.fallback")) }
         if isSummary {

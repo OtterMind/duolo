@@ -3,7 +3,8 @@ package io.duolo.app.core
 import java.io.InputStream
 import java.util.Locale
 
-/** 多语言。文案和桌面端共用仓库根目录的 locales/<code>.json（规范见 docs/i18n.md），原样打包进应用。 */
+/** The texts in every language, shared with the desktop: locales/<code>.json (docs/i18n.md). The app is packaged with those
+ *  its code names (mobile/scripts/phone-locales.mjs), so write keys out in full. */
 class Localizer(val code: String, open: (String) -> InputStream) {
     private val base: Map<String, String> = load("en", open)
     private val messages: Map<String, String> = if (code == "en") base else load(code, open)

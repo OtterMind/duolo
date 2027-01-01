@@ -259,8 +259,8 @@ private fun MainScreens(debugRoute: String?) {
         composable("task/{id}", listOf(navArgument("id") { type = NavType.LongType })) { entry ->
             val id = entry.arguments!!.getLong("id")
             // Keyed: `launchSingleTop` keeps the page when a notification opens another task over the one open, and what was
-            // typed for that one would stay in the new one's input.
-            key(id) {
+            // typed for that one would stay in the new one's input. By computer too: two of them can have a task of that number.
+            key(model.current?.id, id) {
                 TaskScreen(
                     id, back = { nav.popBackStack() },
                     openLocalhost = { nav.navigate("localhost?url=${android.net.Uri.encode(it.url)}") },

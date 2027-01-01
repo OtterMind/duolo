@@ -147,6 +147,8 @@ struct ScannerView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var phase
     @State private var status = AVCaptureDevice.authorizationStatus(for: .video)
+    /// The system took the camera away: another app has it, or this iPad can't share it between apps on screen.
+    @State private var interrupted = false
     let found: @MainActor @Sendable (String) -> Void
 
     var body: some View {
@@ -162,7 +164,11 @@ struct ScannerView: View {
                 }
                 .padding(32).frame(maxWidth: .infinity, maxHeight: .infinity).background(Palette.bg)
             } else if status == .authorized {
-                CameraPreview(found: found).ignoresSafeArea().accessibilityLabel(t("mobile.pair.scan"))
+                CameraPreview(found: found, interrupted: { interrupted = $0 }).ignoresSafeArea().accessibilityLabel(t("mobile.pair.scan"))
+                if interrupted {
+                    Text(t("mobile.pair.cameraBusy")).multilineTextAlignment(.center)
+                        .padding(32).frame(maxWidth: .infinity, maxHeight: .infinity).background(Palette.bg)
+                }
             }
             IconButton(icon: "x", label: t("common.cancel")) { dismiss() }
                 .background(.ultraThinMaterial, in: .circle).padding(12).clearsWindowControls()
@@ -179,8 +185,9 @@ struct ScannerView: View {
 
 private struct CameraPreview: UIViewRepresentable {
     let found: @MainActor @Sendable (String) -> Void
+    let interrupted: @MainActor @Sendable (Bool) -> Void
 
-    func makeCoordinator() -> Coordinator { Coordinator(found: found) }
+    func makeCoordinator() -> Coordinator { Coordinator(found: found, interrupted: interrupted) }
 
     func makeUIView(context: Context) -> PreviewView {
         let view = PreviewView()
@@ -227,8 +234,22 @@ private struct CameraPreview: UIViewRepresentable {
         private let queue = DispatchQueue(label: "duolo.scanner")
         private let found: @MainActor @Sendable (String) -> Void
         private var done = false
+        private var watching: [any NSObjectProtocol] = []
 
-        init(found: @escaping @MainActor @Sendable (String) -> Void) { self.found = found }
+        init(found: @escaping @MainActor @Sendable (String) -> Void, interrupted: @escaping @MainActor @Sendable (Bool) -> Void) {
+            self.found = found
+            super.init()
+            for (name, now) in [(AVCaptureSession.wasInterruptedNotification, true), (AVCaptureSession.interruptionEndedNotification, false)] {
+                watching.append(NotificationCenter.default.addObserver(forName: name, object: session, queue: .main) { note in
+                    // In the background is no news: the camera is back with the app.
+                    let why = (note.userInfo?[AVCaptureSessionInterruptionReasonKey] as? Int).flatMap(AVCaptureSession.InterruptionReason.init)
+                    guard why != .videoDeviceNotAvailableInBackground else { return }
+                    MainActor.assumeIsolated { interrupted(now) }
+                })
+            }
+        }
+
+        deinit { watching.forEach(NotificationCenter.default.removeObserver) }
 
         func start(_ started: @escaping @MainActor @Sendable () -> Void) {
             queue.async { [self] in
@@ -241,6 +262,8 @@ private struct CameraPreview: UIViewRepresentable {
                 session.addOutput(output)
                 output.setMetadataObjectsDelegate(self, queue: queue)
                 output.metadataObjectTypes = [.qr]
+                // An iPad showing another app beside this one: without it the system stops the camera.
+                if session.isMultitaskingCameraAccessSupported { session.isMultitaskingCameraAccessEnabled = true }
                 session.startRunning()
                 Task { @MainActor in started() }
             }

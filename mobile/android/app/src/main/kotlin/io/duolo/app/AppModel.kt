@@ -165,6 +165,19 @@ class AppModel(private val app: Application, private val reports: ErrorReportQue
         if (at == null) readingAt.remove(key) else readingAt[key] = at
     }
 
+    /** What was typed for each task and not sent, by computer and task: opening another one doesn't lose it. Lives as long as
+     *  the app. */
+    private val drafts = mutableMapOf<Pair<String, Long>, Draft>()
+
+    fun draft(task: Long): Draft = current?.let { drafts[it.id to task] } ?: Draft()
+
+    fun keepDraft(task: Long, draft: Draft) {
+        val key = (current ?: return).id to task
+        if (draft == Draft()) drafts.remove(key) else drafts[key] = draft
+    }
+
+    data class Draft(val text: String = "", val images: List<MessageImage> = emptyList())
+
     /** [seq]: the event at the top of the screen; [offset]: how far it was scrolled past (px); [shown]: how many lines were loaded. */
     data class ReadingAt(val seq: Long, val offset: Int, val shown: Int)
 
@@ -683,6 +696,8 @@ class AppModel(private val app: Application, private val reports: ErrorReportQue
             current = null
             select(computers.firstOrNull())
         }
+        // Nor does what was typed for its tasks stay.
+        drafts.keys.removeAll { it.first == computer.id }
     }
 
     // ---- 推送通知 ----
@@ -886,8 +901,9 @@ class AppModel(private val app: Application, private val reports: ErrorReportQue
     /** Keeps a picked or taken photo for a message; null (and says why) when it can't be read. */
     suspend fun addImage(uri: android.net.Uri, draft: Set<String> = emptySet()): MessageImage? {
         val images = images
-        // Those of messages still waiting to go, and of the one being written, aren't taken out to make room.
-        val waiting = outbox.flatMap { item -> item.command.images.map { it.id } }.toSet() + draft
+        // Those of messages still waiting to go, and of the ones being written ([drafts] too), aren't taken out to make room.
+        val waiting = outbox.flatMap { item -> item.command.images.map { it.id } }.toSet() + draft +
+            drafts.values.flatMap { kept -> kept.images.map { it.id } }
         val image = withContext(Dispatchers.IO) { Photos.prepare(app, uri)?.let { (jpeg, w, h) -> images.add(jpeg, w, h, waiting) } }
         if (image == null) problem = AppError("imageUnreadable")
         return image

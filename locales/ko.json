@@ -912,6 +912,7 @@
   "mobile.pair.confirm": "{server}에 연결할까요?",
   "mobile.pair.connect": "연결",
   "mobile.pair.camera": "코드를 스캔하려면 설정에서 카메라를 허용하세요.",
+  "mobile.pair.cameraBusy": "지금은 카메라를 사용할 수 없습니다. 카메라를 사용 중인 다른 앱을 닫거나 Duolo를 전체 화면으로 전환하세요.",
   "mobile.signIn.title": "Duolo에 로그인",
   "mobile.signIn.toConnect": "{server}에 연결하려면 로그인하세요",
   "mobile.signIn.google": "Google로 계속하기",

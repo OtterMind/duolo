@@ -912,6 +912,7 @@
   "mobile.pair.confirm": "Connect to {server}?",
   "mobile.pair.connect": "Connect",
   "mobile.pair.camera": "Allow camera access in Settings to scan the code.",
+  "mobile.pair.cameraBusy": "The camera isn't available right now. Close other apps using it, or make Duolo full screen.",
   "mobile.signIn.title": "Sign in to Duolo",
   "mobile.signIn.toConnect": "Sign in to connect to {server}",
   "mobile.signIn.google": "Continue with Google",

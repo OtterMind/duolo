@@ -42,6 +42,8 @@ struct TaskView: View {
     @State private var atEnd = true
     /// Where this conversation was read up to when it was last left (`AppModel.readingAt`), until it's shown again.
     @State private var restoreTo: AppModel.ReadingAt?
+    /// The computer the task was opened on.
+    @State private var computer: String?
     /// Counts the times the page was shown, to go back to `restoreTo` each time.
     @State private var appearances = 0
     /// The line at the top of the screen, kept as it changes (not drawn, so not observed).
@@ -239,7 +241,13 @@ struct TaskView: View {
         .onAppear {
             // Also a page that stayed (Duolo Bot's, under a task): its conversation is read again, from empty.
             restoreTo = model.readingAt(id)
+            if draft.isEmpty && draftImages.isEmpty {
+                let kept = model.draft(id)
+                draft = kept.text
+                draftImages = kept.images
+            }
             model.open(id)
+            computer = model.current?.id
             appearances += 1
         }
         .task(id: row == nil) {
@@ -286,7 +294,9 @@ struct TaskView: View {
             }
         }
         #endif
-        .onDisappear { model.leave(id) }
+        .onChange(of: draft) { model.keepDraft(id, .init(text: draft, images: draftImages)) }
+        .onChange(of: draftImages) { model.keepDraft(id, .init(text: draft, images: draftImages)) }
+        .onDisappear { model.leave(id, on: computer) }
     }
 
     private var header: some View {
@@ -1282,8 +1292,10 @@ struct FormFields: View {
                 Group {
                     if q.secret {
                         SecureField(hint, text: words)
+                    } else if q.textInput?.multiline == false {
+                        TextField(hint, text: words)
                     } else {
-                        TextField(hint, text: words, axis: q.textInput?.multiline == false ? .horizontal : .vertical).lineLimit(1...6)
+                        LinesField(label: hint, text: words).lineLimit(1...6)
                     }
                 }
                 .font(.app(15)).padding(12).background(Palette.button, in: .rect(cornerRadius: 12))

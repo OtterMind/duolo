@@ -148,9 +148,10 @@ fun TaskScreen(
     val keyboard = WindowInsets.isImeVisible
     val row = model.row(id)
     val timeline = model.opened?.takeIf { it.id == id }?.timeline ?: Timeline()
-    var draft by rememberSaveable { mutableStateOf("") }
+    var draft by rememberSaveable { mutableStateOf(model.draft(id).text) }
     /** Images going with the next message. */
-    var draftImages by remember { mutableStateOf(emptyList<MessageImage>()) }
+    var draftImages by remember { mutableStateOf(model.draft(id).images) }
+    LaunchedEffect(id, draft, draftImages) { model.keepDraft(id, AppModel.Draft(draft, draftImages)) }
     /** The apps button's panel (Duolo Bot's, a task's) adds photos with it. */
     val photos = rememberImagePicker(draftImages) { draftImages = draftImages + it }
     var steps by rememberSaveable { mutableStateOf(false) }

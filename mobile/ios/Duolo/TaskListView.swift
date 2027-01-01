@@ -5,12 +5,28 @@ import SwiftUI
 /// project. It is the Tasks tab of the home screen (`HomeView`). Swipe a row left to close the task, right to answer it when
 /// it waits for your choice.
 struct TaskListView: View {
-    /// 右滑要回答的任务。
+    /// The task swiped right to answer.
     struct Answering: Identifiable {
         let id: Int64
     }
 
+    /// What is searched and unfolded in the list, and the sheets opened from it. Kept by `HomeView`, which shows the sheets
+    /// too (`TaskListSheets`): the sidebar's list and the tab's are two, and one goes when an iPad's window changes width.
+    @MainActor @Observable final class ListState {
+        var searching = false
+        var query = ""
+        var answering: Answering?
+        /// The task swiped left to close, once confirmed.
+        var closing: TaskOverview?
+        var addingProject = false
+        /// The folder of a project being added from the title's menu: shown once it is in.
+        var awaiting: String?
+        /// The automations whose folded tasks are shown (`Fold.id`).
+        var openFolds: Set<String> = []
+    }
+
     @Environment(AppModel.self) private var model
+    @Bindable var state: ListState
     let open: (Int64) -> Void
     let newTask: () -> Void
     /// Scrolling down hides the home screen's tab bar.
@@ -18,24 +34,12 @@ struct TaskListView: View {
     /// In the sidebar beside an open task (`HomeView`): its search has a shortcut, and the open task's row is marked.
     var inSidebar = false
     var selected: Int64?
-    /// A task was closed from here.
-    var closed: (Int64) -> Void = { _ in }
-    @State private var searching = false
-    @State private var query = ""
-    @State private var answering: Answering?
-    /// 左滑要关闭的任务，确认后关闭。
-    @State private var closing: TaskOverview?
-    @State private var addingProject = false
-    /// The folder of a project being added from the title's menu: shown once it is in.
-    @State private var awaiting: String?
-    /// The automations whose folded tasks are shown (`Fold.id`).
-    @State private var openFolds: Set<String> = []
     @FocusState private var searchFocused: Bool
 
     private var all: [TaskRow] { model.rows(in: model.currentProject?.id) }
 
     private var visible: [TaskRow] {
-        let q = query.trimmingCharacters(in: .whitespaces)
+        let q = state.query.trimmingCharacters(in: .whitespaces)
         guard !q.isEmpty else { return all }
         return all.filter { row in
             model.title(row.task).localizedCaseInsensitiveContains(q) || row.detail.localizedCaseInsensitiveContains(q)
@@ -45,7 +49,7 @@ struct TaskListView: View {
 
     /// The tasks automations started are folded, one fold per automation; searching shows every match as it is.
     private var folded: (rows: [TaskRow], folds: [TaskRow.Fold]) {
-        query.trimmingCharacters(in: .whitespaces).isEmpty ? TaskRow.fold(all) : (visible, [])
+        state.query.trimmingCharacters(in: .whitespaces).isEmpty ? TaskRow.fold(all) : (visible, [])
     }
 
     /// Grouped tasks: the order of the groups and within each group is the one `TaskRow.rows` sorted.
@@ -59,7 +63,7 @@ struct TaskListView: View {
     var body: some View {
         let t = model.t
         VStack(spacing: 0) {
-            if searching { searchBar } else { header }
+            if state.searching { searchBar } else { header }
             if let adding = model.overview?.adding, !adding.isEmpty {
                 VStack(alignment: .leading, spacing: 4) { ForEach(adding) { AddingRow(adding: $0) } }
                     .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 20).padding(.bottom, 8)
@@ -69,26 +73,15 @@ struct TaskListView: View {
         }
         .background(Palette.bg)
         .toolbar(.hidden, for: .navigationBar)
-        .sheet(item: $answering) { AnswerSheet(id: $0.id).showsProblems().environment(model) }
-        .sheet(isPresented: $addingProject) {
-            AddProjectSheet { folder in awaiting = folder }.showsProblems().environment(model).presentationDetents([.large])
+        .background {
+            // Not on the search button, which is gone while searching: pressed again, it's back in the field.
+            if inSidebar { Button(t("sidebar.search"), action: search).keyboardShortcut("f").opacity(0).accessibilityHidden(true) }
         }
-        // A project added from the menu: its tasks are shown once the computer has it, which may be before the sheet
-        // says what it waits for.
-        .onChange(of: model.projects.map(\.id)) { showAdded() }
-        .onChange(of: awaiting) { showAdded() }
-        // `presenting`: the alert clears `closing` before its button runs, so the button must not read it.
-        .alert(
-            t("confirm.closeTitle", ["title": closing.map { model.title($0) } ?? ""]),
-            isPresented: Binding(get: { closing != nil }, set: { if !$0 { closing = nil } }), presenting: closing
-        ) { task in
-            Button(t("confirm.closeAction"), role: .destructive) {
-                Task { if await model.submit(.closeTask(task: task.id)) { closed(task.id) } }
-            }
-            Button(t("common.cancel"), role: .cancel) {}
-        } message: { task in
-            Text(t("confirm.closeBody", ["branch": task.branch]))
-        }
+    }
+
+    private func search() {
+        state.searching = true
+        searchFocused = true
     }
 
     private var header: some View {
@@ -96,11 +89,7 @@ struct TaskListView: View {
         return HStack(spacing: 0) {
             projectPicker.padding(.leading, 10)
             Spacer(minLength: 8)
-            IconButton(icon: "search", label: t("sidebar.search")) {
-                searching = true
-                searchFocused = true
-            }
-            .keyboardShortcut(inSidebar ? KeyboardShortcut("f") : nil)
+            IconButton(icon: "search", label: t("sidebar.search"), action: search)
             IconButton(icon: "plus", label: t("sidebar.newTask"), action: newTask)
                 .disabled(model.defaultProject == nil)
         }
@@ -117,7 +106,7 @@ struct TaskListView: View {
         if model.overview != nil {
             Menu {
                 let adds = model.availability(Feature.createProject)
-                Button { addingProject = true } label: {
+                Button { state.addingProject = true } label: {
                     Text(t("addProject.title"))
                     // Greyed out with why, not hidden: else it looks like there is no way to add one.
                     if let why = adds.explanation(t) { Text(why) }
@@ -142,12 +131,6 @@ struct TaskListView: View {
         }
     }
 
-    private func showAdded() {
-        guard let folder = awaiting, let added = model.projects.first(where: { $0.name == folder && $0.host == nil }) else { return }
-        model.choose(project: added.id)
-        awaiting = nil
-    }
-
     private func pick(_ name: String, selected: Bool, waiting: Bool, action: @escaping () -> Void) -> some View {
         // 系统菜单：第一个 Text 是名字，第二个是下面一行小字，图片放在右边。
         Button(action: action) {
@@ -162,12 +145,12 @@ struct TaskListView: View {
         return HStack(spacing: 8) {
             HStack(spacing: 8) {
                 Icon("search", size: 16).foregroundStyle(Palette.muted)
-                TextField(t("sidebar.search"), text: $query).focused($searchFocused).submitLabel(.search).autocorrectionDisabled()
+                TextField(t("sidebar.search"), text: $state.query).focused($searchFocused).submitLabel(.search).autocorrectionDisabled()
             }
             .padding(.horizontal, 14).frame(minHeight: 44).background(Palette.raised, in: .rect(cornerRadius: 22))
             Button(t("common.cancel")) {
-                query = ""
-                searching = false
+                state.query = ""
+                state.searching = false
             }
             .frame(minHeight: 44)
         }
@@ -204,10 +187,10 @@ struct TaskListView: View {
                     if !folded.folds.isEmpty {
                         heading(t("automation.title"), folded.folds.count)
                         ForEach(folded.folds) { fold in
-                            let shown = openFolds.contains(fold.id)
+                            let shown = state.openFolds.contains(fold.id)
                             Button {
                                 withAnimation(.snappy(duration: 0.2)) {
-                                    if shown { openFolds.remove(fold.id) } else { openFolds.insert(fold.id) }
+                                    if shown { state.openFolds.remove(fold.id) } else { state.openFolds.insert(fold.id) }
                                 }
                             } label: {
                                 FoldRowView(fold: fold, open: shown, showProject: model.currentProject == nil)
@@ -228,7 +211,7 @@ struct TaskListView: View {
                             }
                             // No project yet: adding one is the first thing to do.
                             if model.projects.allSatisfy(\.quick), model.availability(Feature.createProject).isAvailable {
-                                Button(t("addProject.title")) { addingProject = true }
+                                Button(t("addProject.title")) { state.addingProject = true }
                                     .buttonStyle(PrimaryButtonStyle(small: true)).padding(.top, 10)
                             }
                         }
@@ -257,11 +240,11 @@ struct TaskListView: View {
                 RoundedRectangle(cornerRadius: 10).fill(row.id == selected ? Palette.raised : Palette.bg)
                     .padding(.horizontal, 8).background(Palette.bg))
             .swipeActions(edge: .trailing, allowsFullSwipe: false) {
-                Button(t("confirm.closeAction")) { closing = row.task }.tint(Palette.bad)
+                Button(t("confirm.closeAction")) { state.closing = row.task }.tint(Palette.bad)
             }
             .swipeActions(edge: .leading, allowsFullSwipe: false) {
                 if row.state == .needsYou && row.task.prompt != nil {
-                    Button(t("mobile.swipe.answer")) { answering = Answering(id: row.id) }.tint(Palette.wait)
+                    Button(t("mobile.swipe.answer")) { state.answering = Answering(id: row.id) }.tint(Palette.wait)
                 }
             }
             // A new state makes it a new row: a row moving to another group would keep how it was drawn, in the right
@@ -288,11 +271,50 @@ struct TaskListView: View {
 
     /// 电脑还没收到的新任务，也要看得到。
     private var newTasksWaiting: [OutboxItem] {
-        guard query.isEmpty else { return [] }
+        guard state.query.isEmpty else { return [] }
         return model.outbox.filter {
             if case .createTask(let project, _, _, _, _, _, _, _, _, _, _, _) = $0.command { return model.currentProject.map { $0.id == project } ?? true }
             return false
         }
+    }
+}
+
+/// The sheets and the question opened from the task list, for `HomeView` to show (`TaskListView.ListState`).
+struct TaskListSheets: ViewModifier {
+    @Environment(AppModel.self) private var model
+    @Bindable var state: TaskListView.ListState
+    /// A task was closed from the list.
+    let closed: (Int64) -> Void
+
+    func body(content: Content) -> some View {
+        let t = model.t
+        content
+            .sheet(item: $state.answering) { AnswerSheet(id: $0.id).showsProblems().environment(model) }
+            .sheet(isPresented: $state.addingProject) {
+                AddProjectSheet { folder in state.awaiting = folder }.showsProblems().environment(model).presentationDetents([.large])
+            }
+            // A project added from the menu: its tasks are shown once the computer has it, which may be before the sheet
+            // says what it waits for.
+            .onChange(of: model.projects.map(\.id)) { showAdded() }
+            .onChange(of: state.awaiting) { showAdded() }
+            // `presenting`: the alert clears `closing` before its button runs, so the button must not read it.
+            .alert(
+                t("confirm.closeTitle", ["title": state.closing.map { model.title($0) } ?? ""]),
+                isPresented: Binding(get: { state.closing != nil }, set: { if !$0 { state.closing = nil } }), presenting: state.closing
+            ) { task in
+                Button(t("confirm.closeAction"), role: .destructive) {
+                    Task { if await model.submit(.closeTask(task: task.id)) { closed(task.id) } }
+                }
+                Button(t("common.cancel"), role: .cancel) {}
+            } message: { task in
+                Text(t("confirm.closeBody", ["branch": task.branch]))
+            }
+    }
+
+    private func showAdded() {
+        guard let folder = state.awaiting, let added = model.projects.first(where: { $0.name == folder && $0.host == nil }) else { return }
+        model.choose(project: added.id)
+        state.awaiting = nil
     }
 }
 

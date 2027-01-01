@@ -912,6 +912,7 @@
   "mobile.pair.confirm": "连接到 {server}？",
   "mobile.pair.connect": "连接",
   "mobile.pair.camera": "在系统设置里允许使用相机，才能扫码。",
+  "mobile.pair.cameraBusy": "现在用不了相机。关掉正在用相机的其他应用，或者把 Duolo 切到全屏。",
   "mobile.signIn.title": "登录 Duolo",
   "mobile.signIn.toConnect": "登录后连接 {server}",
   "mobile.signIn.google": "使用 Google 继续",

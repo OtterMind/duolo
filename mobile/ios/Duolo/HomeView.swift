@@ -17,6 +17,12 @@ struct HomeView: View {
         case bot, tasks, automations, tokens, settings
     }
 
+    /// A task's page: the numbers of two computers' tasks can be the same.
+    private struct PageID: Hashable {
+        let computer: String?
+        let task: Int64
+    }
+
     /// The new task page; `text` is what was said, to edit before sending.
     struct NewTask: Identifiable {
         let id = UUID()
@@ -27,6 +33,7 @@ struct HomeView: View {
     @State private var path: [Route] = []
     @State private var tab = Tab.bot
     @State private var newTask: NewTask?
+    @State private var list = TaskListView.ListState()
     /// The keyboard is up: the tab bar steps aside so the input sits right on it.
     @State private var keyboard = false
     /// Scrolling down the task list slides the tab bar away, a little back up brings it back.
@@ -64,8 +71,7 @@ struct HomeView: View {
                         tab = picked
                         replace([])
                     },
-                    open: open, newTask: { newTask = NewTask() },
-                    closed: { if $0 == openTask { replace([]) } },
+                    list: list, open: open, newTask: { newTask = NewTask() },
                     hide: { toggleSidebar(hidden: true) })
                     .frame(width: 320)
                     .transition(.move(edge: .leading))
@@ -79,6 +85,7 @@ struct HomeView: View {
         .onGeometryChange(for: Bool.self) { $0.safeAreaInsets.bottom >= 20 } action: { overIndicator = $0 }
         .environment(\.showSidebar, wide && sidebarHidden ? { toggleSidebar(hidden: false) } : nil)
         .sheet(item: $newTask) { NewTaskView(initial: $0.text).environment(model) }
+        .modifier(TaskListSheets(state: list) { if $0 == openTask { replace([]) } })
         .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in keyboard = true }
         .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in keyboard = false }
         // Another tab, or back from a task: the tab bar is there again.
@@ -128,14 +135,25 @@ struct HomeView: View {
     /// With a keyboard attached, as on the desktop. Here, not on the buttons: they work with the sidebar hidden too.
     private var shortcuts: some View {
         Group {
-            Button(model.t("sidebar.newTask")) { newTask = NewTask() }.keyboardShortcut("n").disabled(model.defaultProject == nil)
+            // Not over one being written: another would take its place, and what was typed with it. Nor over any other sheet
+            // or question: it couldn't show then, and would come up once that one closes.
+            Button(model.t("sidebar.newTask")) { if newTask == nil && !UIApplication.shared.isPresenting { newTask = NewTask() } }
+                .keyboardShortcut("n").disabled(model.defaultProject == nil)
             Button(model.t(sidebarHidden ? "sidebar.show" : "sidebar.hide")) { toggleSidebar(hidden: !sidebarHidden) }.keyboardShortcut("b")
         }
         .opacity(0).accessibilityHidden(true)
     }
 
-    /// The tabs' pages, and what opens over them.
+    /// The pages, and with the sidebar hidden the reminders it has while it's shown: under an open task too.
     private var pages: some View {
+        VStack(spacing: 0) {
+            stack
+            if wide && sidebarHidden && !keyboard { VStack(spacing: 0) { reminders }.readable() }
+        }
+    }
+
+    /// The tabs' pages, and what opens over them.
+    private var stack: some View {
         NavigationStack(path: $path) {
             // Every tab stays alive under the one shown, so a draft or a scroll position survives switching.
             ZStack {
@@ -153,10 +171,7 @@ struct HomeView: View {
                 if !keyboard && !wide {
                     let away = barHidden && !voiceOver
                     VStack(spacing: 0) {
-                        if shown != .settings {
-                            AppUpdateReminder()
-                            NotificationReminder()
-                        }
+                        reminders
                         HomeTabBar(tabs: tabs, selected: Binding(get: { shown }, set: { tab = $0 }), overIndicator: overIndicator)
                     }
                     .offset(y: away && !reduceMotion ? 160 : 0).opacity(away && reduceMotion ? 0 : 1)
@@ -169,9 +184,10 @@ struct HomeView: View {
             .navigationDestination(for: Route.self) { route in
                 // `.id`: a notification tapped with another task open replaces the page at the same depth. SwiftUI would
                 // keep that page and only change its id: no `onAppear`, so the task was never opened (it spun until opened
-                // again), and what was typed for the other task stayed in its input.
+                // again), and what was typed for the other task stayed in its input. The same for another computer's task
+                // with that number.
                 switch route {
-                case .task(let id): TaskView(id: id, back: !wide || path.first != route).id(id)
+                case .task(let id): TaskView(id: id, back: !wide || path.first != route).id(PageID(computer: model.current?.id, task: id))
                 case .automation(let id):
                     AutomationDetailView(id: id) {
                         showAllProjects(for: $0)
@@ -180,6 +196,13 @@ struct HomeView: View {
                     .id(id)
                 }
             }
+        }
+    }
+
+    @ViewBuilder private var reminders: some View {
+        if shown != .settings || openTask != nil {
+            AppUpdateReminder()
+            NotificationReminder()
         }
     }
 
@@ -211,14 +234,17 @@ struct HomeView: View {
         case .tasks:
             // Only while it is the tab shown: kept alive under another, its list still moves (a sheet closing, rows coming
             // in), which would hide the bar on a tab with no way to bring it back.
-            TaskListView(open: open, newTask: { newTask = NewTask() }, barHidden: shown == .tasks ? $barHidden : .constant(false))
+            TaskListView(state: list, open: open, newTask: { newTask = NewTask() }, barHidden: shown == .tasks ? $barHidden : .constant(false))
         case .bot:
             if let bot = model.botRow {
                 // "All tasks" under the tasks at work means all of them, whatever project the list picked last.
                 TaskView(id: bot.id, home: TaskView.Home(open: open) {
                     model.choose(project: nil)
                     tab = .tasks
+                    if wide { toggleSidebar(hidden: false) }
                 })
+                // It stays alive under Settings, where the computer is switched: what was typed for one isn't the other's.
+                .id(PageID(computer: model.current?.id, task: bot.id))
             } else {
                 BotStartView()
             }
@@ -366,9 +392,9 @@ private struct HomeSidebar: View {
     let selected: HomeView.Tab?
     let task: Int64?
     let pick: (HomeView.Tab) -> Void
+    let list: TaskListView.ListState
     let open: (Int64) -> Void
     let newTask: () -> Void
-    let closed: (Int64) -> Void
     let hide: () -> Void
 
     var body: some View {
@@ -387,7 +413,7 @@ private struct HomeSidebar: View {
             }
             .padding(.top, 4).padding(.bottom, 8)
             Palette.line.frame(height: 1)
-            TaskListView(open: open, newTask: newTask, inSidebar: true, selected: task, closed: closed)
+            TaskListView(state: list, open: open, newTask: newTask, inSidebar: true, selected: task)
             AppUpdateReminder()
             NotificationReminder()
         }
@@ -662,5 +688,12 @@ struct BotStartView: View {
         // Said: the keyboard goes, and with it back the tab bar.
         composing = false
         Task { await model.tellBot(text, edit: false) }
+    }
+}
+
+private extension UIApplication {
+    /// A sheet, a full screen page or a question is up, whichever page it came from.
+    var isPresenting: Bool {
+        connectedScenes.compactMap { ($0 as? UIWindowScene)?.keyWindow?.rootViewController }.contains { $0.presentedViewController != nil }
     }
 }
